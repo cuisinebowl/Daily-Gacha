@@ -2,7 +2,7 @@
 
 > 交付时间：2026-12-27（Asia/Shanghai）
 > 范围：M2（自动发现游戏、一键纳入、游戏级启动记录、手动选择程序/目录兜底）
-> 存档：标签 `v1.2-m2-discovery`；DSH 手动快照见文末「存档与回滚」
+> 存档：提交 `e28f664`，标签 `v1.2-m2-discovery`；DSH 手动快照 `20261227-005230-7805`（见文末「存档与回滚」）
 > 判定依据：`docs/decisions-daily-gacha.md` 的 M2 定义、Q7 与 v1.1 修订
 
 ## 1. 这一版解决什么
@@ -111,8 +111,8 @@ CREATE INDEX IF NOT EXISTS idx_links_game ON game_links(game_id);
 
 ## 7. 存档与回滚
 
-- 代码：本文件所在的 M2 提交，标签 **`v1.2-m2-discovery`**；上一版为 `v1.1-per-game-reset`（M1.1）。
-- 交付前快照：见下一条记录（DSH 手动快照 id 将在文末补记）。
+- 代码：M2 实现提交 **`e28f664`**（`feat(app): M2 自动识别本机游戏 + 启动记录`），标签 **`v1.2-m2-discovery`**；上一版为 `v1.1-per-game-reset`（`85d7a9e`，M1.1）。
+- 交付快照：在实现提交打好标签之后创建 DSH 手动快照 **`20261227-005230-7805`**（6 个文件；tags `daily-gacha`、`v1.2`、`m2`），随后以单独的 docs 提交记录该哈希与快照 id。
 - 真实数据备份：`%APPDATA%\DailyGacha\daily_gacha.db.before-m2.bak`（升级前 v2 库原样副本，106,496 字节；M1.1 的旧备份仍在）。
 - 回滚到 M1.1：停掉应用；用 `git checkout v1.1-per-game-reset` 取旧代码并重新构建（v1.1 不认识 `game_links` 表，v3 库会被它按 v2 打开并可继续用，但新产生的启动记录不会被 v1.1 读取；若坚持完整回滚数据，把 `daily_gacha.db.before-m2.bak` 复制回 `daily_gacha.db` 并删掉同目录 `-wal`/`-shm`）。
 - 回滚到 M2 交付态：`git checkout v1.2-m2-discovery` 重建；数据目录不动。
@@ -124,4 +124,4 @@ CREATE INDEX IF NOT EXISTS idx_links_game ON game_links(game_id);
 - **M4**：托盘/自启/后台与系统通知（Windows 托盘 + Android 通知/定时），让「有启动 · 尚未确认」能离开应用界面提醒用户。
 - **M5**：Android 正式签名打包、两端图标与安装体验、真机回归清单。
 
-（文末归档记录见后续 docs 提交。）
+（归档记录：实现提交 `e28f664` 与快照 `20261227-005230-7805` 已生成，本节内容由随后的 docs 提交补记进仓库。）
