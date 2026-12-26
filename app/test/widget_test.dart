@@ -38,7 +38,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '撤回'));
     await tester.pumpAndSettle();
     expect(find.text('今天之前确认过，现已撤回；重新确认即可。'), findsOneWidget);
-    expect(c.viewFor(c.games.single, c.games.single.servers.single, c.games.single.servers.single.accounts.single).done, isFalse);
+    expect(c.viewFor(c.games.single, c.games.single.servers.single.accounts.single).done, isFalse);
   });
 
   testWidgets('窄窗口（手机宽度）也能完成确认', (tester) async {
@@ -52,6 +52,14 @@ void main() {
     await tester.pumpWidget(DailyGachaApp(controller: c));
     await tester.pumpAndSettle();
     expect(find.text('星铁'), findsWidgets);
+    // 手机竖屏：游戏名下面就是这款游戏自己的刷新时间按钮，点开即可修改。
+    expect(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'));
+    await tester.pumpAndSettle();
+    expect(find.text('「星铁」的每日刷新时间'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, '每日奖励已领完'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '每日奖励已领完'));
     await tester.pumpAndSettle();
@@ -87,30 +95,123 @@ void main() {
     final rows = store.db.select('SELECT completed FROM confirm_ops WHERE account_id=? AND service_day=?', [account.id, '2026-12-25']);
     expect(rows, isEmpty);
     // 今天仍未确认。
-    expect(c.viewFor(game, server, account).done, isFalse);
+    expect(c.viewFor(game, account).done, isFalse);
 
     await tester.tap(find.text('撤回补记'));
     await tester.pumpAndSettle();
     expect(find.text('昨日已撤回补记'), findsOneWidget);
   });
 
-  testWidgets('设置页可改默认重置时间且跨过 04:00 才换日', (tester) async {
+  testWidgets('添加游戏时就能设置这款游戏的刷新时间', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final store = LocalStore.open(':memory:', deviceId: 'win-device');
     addTearDown(store.close);
-    final c = AppController(store: store, now: () => DateTime(2026, 12, 26, 3, 30));
+    final c = AppController(store: store, now: () => DateTime(2026, 12, 26, 21, 0));
     addTearDown(c.dispose);
     await tester.pumpWidget(DailyGachaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置').first);
+
+    await tester.tap(find.widgetWithText(FilledButton, '添加第一款游戏'));
     await tester.pumpAndSettle();
-    expect(find.text('每日重置时间'), findsOneWidget);
-    expect(find.text('04:00（当前）'), findsOneWidget);
-    expect(find.text('下一次重置：'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '游戏名称'), '原神');
+    expect(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'));
+    await tester.pumpAndSettle();
+    expect(find.text('「原神」的每日刷新时间'), findsOneWidget);
     await tester.tap(find.text('05:00'));
     await tester.pumpAndSettle();
     expect(find.text('05:00（当前）'), findsOneWidget);
-    expect(store.globalResetMinute, 300);
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    // 回到添加游戏表单，刷新时间已经变成新选的时间。
+    expect(find.widgetWithText(OutlinedButton, '每日 05:00 刷新'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '添加游戏').last);
+    await tester.pumpAndSettle();
+    expect(c.games.single.resetMinute, 300);
+    expect(find.widgetWithText(OutlinedButton, '每日 05:00 刷新'), findsOneWidget);
+  });
+
+  testWidgets('每款游戏各自刷新时间：名称旁修改、自定义时间、互不影响；设置页不再有全局重置', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = LocalStore.open(':memory:', deviceId: 'win-device');
+    addTearDown(store.close);
+    final c = AppController(store: store, now: () => DateTime(2026, 12, 26, 21, 0));
+    addTearDown(c.dispose);
+    final gidA = c.addGame('原神');
+    final gidB = c.addGame('星铁', resetMinute: 300);
+    await tester.pumpWidget(DailyGachaApp(controller: c));
+    await tester.pumpAndSettle();
+
+    // 每款游戏的名字后面都是它自己的时间：左侧列表 + 选中游戏卡片。
+    expect(find.text('各游戏按自己的时间刷新'), findsNothing);
+    expect(find.textContaining('各游戏按自己的时间刷新'), findsOneWidget);
+    expect(find.text('每日 04:00 刷新'), findsNWidgets(2), reason: '原神的列表项 + 选中卡片按钮');
+    expect(find.text('每日 05:00 刷新'), findsOneWidget, reason: '星铁的列表项');
+    expect(find.text('下次刷新：明天 04:00'), findsOneWidget);
+
+    // 修改原神：预设 12:00。
+    await tester.tap(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'));
+    await tester.pumpAndSettle();
+    expect(find.text('「原神」的每日刷新时间'), findsOneWidget);
+    expect(find.text('下一次刷新：明天 04:00'), findsOneWidget);
+    await tester.tap(find.text('12:00'));
+    await tester.pumpAndSettle();
+    expect(find.text('12:00（当前）'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    GameRow gameOf(String id) => c.games.firstWhere((g) => g.id == id);
+    expect(gameOf(gidA).resetMinute, 720);
+    expect(gameOf(gidB).resetMinute, 300, reason: '改原神不能动星铁');
+    expect(find.text('每日 12:00 刷新'), findsNWidgets(2));
+    expect(find.text('每日 05:00 刷新'), findsOneWidget);
+    expect(find.textContaining('每日刷新时间已设为 12:00'), findsOneWidget);
+
+    // 再改原神：自定义 06:30（不在预设里）。
+    await tester.tap(find.widgetWithText(OutlinedButton, '每日 12:00 刷新'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '6:30');
+    await tester.pumpAndSettle();
+    expect(find.text('下一次刷新：明天 06:30'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '25:00');
+    await tester.pumpAndSettle();
+    expect(find.text('输入合法的 HH:mm 后，这里会预览下一次刷新。'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('请输入 00:00–23:59，例如 04:00'), findsOneWidget, reason: '非法时间不保存');
+    await tester.enterText(find.byType(TextField), '06:30');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(gameOf(gidA).resetMinute, 390);
+    expect(gameOf(gidB).resetMinute, 300);
+    expect(find.text('每日 06:30 刷新'), findsNWidgets(2));
+
+    // 编辑弹窗里也有这款游戏自己的刷新时间，改完弹窗内容跟着刷新。
+    await tester.tap(find.widgetWithText(OutlinedButton, '编辑区服 / 账号'));
+    await tester.pumpAndSettle();
+    expect(find.text('「原神」的区服与账号'), findsOneWidget);
+    expect(find.text('游戏「原神」'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '每日 06:30 刷新').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('21:00'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(gameOf(gidA).resetMinute, 1260);
+    expect(find.text('游戏「原神」'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '每日 21:00 刷新'), findsWidgets);
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
+    expect(gameOf(gidB).resetMinute, 300);
+
+    // 设置页不再有全局重置时间，只告诉用户去哪里改。
+    await tester.tap(find.text('设置').first);
+    await tester.pumpAndSettle();
+    expect(find.text('每日重置时间'), findsNothing);
+    expect(find.text('04:00（当前）'), findsNothing);
+    expect(find.textContaining('每款游戏的每日刷新时间在「今日清单」里对应游戏的名称旁设置'), findsOneWidget);
+    expect(find.text('本机数据'), findsOneWidget);
   });
 }

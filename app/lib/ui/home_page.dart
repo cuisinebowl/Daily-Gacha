@@ -7,6 +7,41 @@ import 'dialogs.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 
+/// 打开某款游戏的每日刷新时间对话框；只写回这一款游戏。
+Future<void> _editGameReset(BuildContext context, AppController controller, GameRow game) async {
+  final picked = await promptGameResetMinute(context, gameName: game.name, initialMinute: game.resetMinute, now: controller.now);
+  if (picked != null) controller.setGameReset(game, picked);
+}
+
+/// 游戏名称旁的刷新时间胶囊：显示这款游戏自己的时间，点一下即可修改。
+class _ResetTimeButton extends StatelessWidget {
+  final int minute;
+  final String tooltip;
+  final VoidCallback onPressed;
+  const _ResetTimeButton({required this.minute, required this.tooltip, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.schedule_outlined, size: 16),
+        label: Text('每日 ${formatMinute(minute)} 刷新'),
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: AppColors.green,
+          side: BorderSide(color: AppColors.green.withValues(alpha: 0.55)),
+          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+}
+
 /// 应用外壳：左侧导航 + 中间内容 + 右侧账号明细。
 /// 宽度不足 980 时把右侧面板折叠到下方（Android 手机竖屏走这条路径）。
 class HomePage extends StatefulWidget {
@@ -292,7 +327,7 @@ class _TodayScreen extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('今日清单', style: TextStyle(fontSize: embedded ? 24 : 29, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
               const SizedBox(height: 5),
-              Text('${c.naturalDateLabel} · 默认 ${c.defaultResetLabel} 重置', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+              Text('${c.naturalDateLabel} · 各游戏按自己的时间刷新', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
             ]),
           ),
           FilledButton.icon(onPressed: onAdd, icon: const Icon(Icons.add_rounded, size: 19), label: const Text('添加游戏')),
@@ -412,7 +447,13 @@ class _GameChips extends StatelessWidget {
           child: Row(children: [
             Container(width: 4, height: 30, decoration: BoxDecoration(color: active ? AppColors.green : AppColors.line, borderRadius: BorderRadius.circular(4))),
             const SizedBox(width: 10),
-            Expanded(child: Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: active ? FontWeight.w700 : FontWeight.w500))),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
+                const SizedBox(height: 2),
+                Text('每日 ${formatMinute(g.resetMinute)} 刷新', style: TextStyle(fontSize: 11.5, color: active ? AppColors.green : AppColors.muted)),
+              ]),
+            ),
             const SizedBox(width: 6),
             Text('${s.done}/${s.total}', style: TextStyle(fontSize: 12.5, color: s.total > 0 && s.done == s.total ? AppColors.green : AppColors.muted, fontWeight: FontWeight.w700)),
           ]),
@@ -461,7 +502,16 @@ class _SelectedGameCard extends StatelessWidget {
         ]),
         const SizedBox(height: 8),
         Text(s.total == 0 ? '还没有区服或账号' : '今日已确认 ${s.done} / ${s.total} 个账号', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+        Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          _ResetTimeButton(
+            minute: game.resetMinute,
+            tooltip: '修改「${game.name}」的每日刷新时间',
+            onPressed: () => _editGameReset(context, controller, game),
+          ),
+          Text('下次刷新：${controller.nextResetLabelForGame(game)}', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ]),
+        const SizedBox(height: 12),
         Row(children: [
           OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('编辑区服 / 账号')),
           if (onDelete != null) ...[
@@ -490,10 +540,21 @@ class _GameCard extends StatelessWidget {
       if (compact)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Row(children: [
-            Expanded(child: Text(game.name, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
-            if (onEdit != null) OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('管理')),
-            if (onDelete != null) IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, color: AppColors.muted)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(game.name, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+              if (onEdit != null) OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('管理')),
+              if (onDelete != null) IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, color: AppColors.muted)),
+            ]),
+            const SizedBox(height: 6),
+            Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              _ResetTimeButton(
+                minute: game.resetMinute,
+                tooltip: '修改「${game.name}」的每日刷新时间',
+                onPressed: () => _editGameReset(context, c, game),
+              ),
+              Text('下次刷新：${c.nextResetLabelForGame(game)}', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+            ]),
           ]),
         ),
       if (game.servers.isEmpty)
@@ -540,8 +601,7 @@ class _ServerBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final reset = c.effectiveResetFor(game, server);
-    final dayLabel = c.dayKeyFor(game, server);
+    final dayLabel = c.dayKeyFor(game);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
@@ -549,7 +609,7 @@ class _ServerBlock extends StatelessWidget {
           const Icon(Icons.dns_outlined, size: 17, color: AppColors.muted),
           const SizedBox(width: 7),
           Expanded(child: Text(server.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
-          Text('${formatShortDay(dayLabel)} · ${formatMinute(reset)} 重置', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+          Text(formatShortDay(dayLabel), style: const TextStyle(fontSize: 12, color: AppColors.muted)),
         ]),
       ),
       const SizedBox(height: 8),
@@ -582,7 +642,7 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final v = c.viewFor(game, server, account);
+    final v = c.viewFor(game, account);
     final done = v.done;
     final Color accent = done ? AppColors.green : (v.launchesToday ? AppColors.amber : AppColors.muted);
     return AnimatedContainer(
@@ -700,7 +760,7 @@ class _HowToDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final today = c.dayKeyFor(game, server);
+    final today = c.dayKeyFor(game);
     return AlertDialog(
       title: const Text('今天还没确认？'),
       content: SizedBox(
@@ -713,7 +773,7 @@ class _HowToDialog extends StatelessWidget {
           const _OptionRow(icon: Icons.radio_button_unchecked_rounded, title: '今天没玩，或玩了但每日奖励没领完', text: '什么都不用点，保持「尚未确认」就是真实的未完成状态。'),
           const Divider(height: 20),
           const _OptionRow(icon: Icons.history_rounded, title: '今天已经领完，但昨天忘了确认', text: '点下面的按钮给昨天补记。昨天的「未完成」记录会原样保留，同时记为已补记。'),
-          if (today != c.dayKeyFor(game, server)) const SizedBox(height: 8),
+          if (today != c.dayKeyFor(game)) const SizedBox(height: 8),
           const SizedBox(height: 10),
           const Text('第一版不自动判断有没有领奖：游戏启动过只说明打开过，不能代表某个账号领完奖励。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
         ]),
@@ -766,7 +826,7 @@ class _MakeupDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final today = c.serviceDayFor(game, server);
+    final today = c.serviceDayFor(game);
     final y = dayKey(DateTime(today.year, today.month, today.day - 1));
     final yDone = c.store.confirmWinner(account.id, y)?.completed == true;
     return AlertDialog(
@@ -818,10 +878,23 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   final _gameName = TextEditingController();
   final _serverName = TextEditingController();
   final _accountName = TextEditingController(text: '主账号');
+  int _newGameResetMinute = defaultResetMinute;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // 改名、改刷新时间、加减区服后，弹窗里的内容也跟着刷新，不再显示旧值。
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
     _gameName.dispose();
     _serverName.dispose();
     _accountName.dispose();
@@ -842,9 +915,9 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
       final an = _accountName.text.trim();
       final String gid;
       if (sn.isEmpty) {
-        gid = c.addGame(gname); // 默认区服 + 主账号
+        gid = c.addGame(gname, resetMinute: _newGameResetMinute); // 默认区服 + 主账号
       } else {
-        gid = c.addGame(gname, withDefaultSetup: false);
+        gid = c.addGame(gname, resetMinute: _newGameResetMinute, withDefaultSetup: false);
         c.addServerAndAccount(gid, sn, an);
       }
       widget.onCreated?.call(gid);
@@ -888,13 +961,49 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
               const Text('先建立游戏，再添加一个区服和账号（稍后都可以再改）。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
               const SizedBox(height: 12),
               TextField(controller: _gameName, autofocus: true, maxLength: 40, decoration: const InputDecoration(labelText: '游戏名称', hintText: '例如 原神', counterText: '')),
+              const SizedBox(height: 4),
+              Row(children: [
+                const Expanded(child: Text('每日刷新时间（之后可改）', style: TextStyle(fontSize: 12.5, color: AppColors.muted))),
+                _ResetTimeButton(
+                  minute: _newGameResetMinute,
+                  tooltip: '设置新游戏的每日刷新时间',
+                  onPressed: () async {
+                    final picked = await promptGameResetMinute(
+                      context,
+                      gameName: _gameName.text.trim().isEmpty ? '新游戏' : _gameName.text.trim(),
+                      initialMinute: _newGameResetMinute,
+                      now: c.now,
+                    );
+                    if (picked != null && mounted) setState(() => _newGameResetMinute = picked);
+                  },
+                ),
+              ]),
               const SizedBox(height: 12),
             ] else ...[
-              const Text('一个游戏可以有多个区服；每个区服可以有多个账号。重置时间默认继承上一级。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
-              const SizedBox(height: 12),
+              const Text('一个游戏可以有多个区服；每个区服可以有多个账号。每日刷新时间属于每款游戏自己，点上面游戏一行右侧的时钟就能改；同一游戏的所有区服共用这个时间。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
+              const SizedBox(height: 10),
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+                decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  const Icon(Icons.sports_esports_outlined, size: 17, color: AppColors.green),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('游戏「${editing.name}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))),
+                  _ResetTimeButton(
+                    minute: editing.resetMinute,
+                    tooltip: '修改「${editing.name}」的每日刷新时间',
+                    onPressed: () async {
+                      final latest = _game;
+                      if (latest == null) return;
+                      await _editGameReset(context, c, latest);
+                    },
+                  ),
+                ]),
+              ),
               for (final s in servers) ...[
-                _EditableEntityRow(controller: c, kind: _EntityKind.server, game: editing, server: s),
-                for (final a in s.accounts) Padding(padding: const EdgeInsets.only(left: 18), child: _EditableEntityRow(controller: c, kind: _EntityKind.account, game: editing, server: s, account: a)),
+                _EditableEntityRow(controller: c, kind: _EntityKind.server, server: s),
+                for (final a in s.accounts) Padding(padding: const EdgeInsets.only(left: 18), child: _EditableEntityRow(controller: c, kind: _EntityKind.account, account: a)),
                 Padding(
                   padding: const EdgeInsets.only(left: 18, bottom: 8),
                   child: TextButton.icon(
@@ -938,27 +1047,22 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   }
 }
 
-enum _EntityKind { game, server, account }
+enum _EntityKind { server, account }
 
-/// 编辑弹窗里的已有的名称项：改名、重置时间、删除。
+/// 编辑弹窗里已有的区服 / 账号：改名、删除。刷新时间只在游戏这一级设置。
 class _EditableEntityRow extends StatelessWidget {
   final AppController controller;
   final _EntityKind kind;
-  final GameRow game;
   final ServerRow? server;
   final AccountRow? account;
-  const _EditableEntityRow({required this.controller, required this.kind, required this.game, this.server, this.account});
+  const _EditableEntityRow({required this.controller, required this.kind, this.server, this.account});
 
-  String get _name => switch (kind) {
-        _EntityKind.game => game.name,
-        _EntityKind.server => server!.name,
-        _EntityKind.account => account!.name,
-      };
+  String get _name => kind == _EntityKind.server ? server!.name : account!.name;
 
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final IconData icon = switch (kind) { _EntityKind.game => Icons.sports_esports_outlined, _EntityKind.server => Icons.dns_outlined, _EntityKind.account => Icons.person_outline_rounded };
+    final IconData icon = kind == _EntityKind.server ? Icons.dns_outlined : Icons.person_outline_rounded;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
@@ -967,25 +1071,6 @@ class _EditableEntityRow extends StatelessWidget {
         Icon(icon, size: 17, color: AppColors.muted),
         const SizedBox(width: 8),
         Expanded(child: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600))),
-        if (kind != _EntityKind.account)
-          IconButton(
-            tooltip: '重置时间',
-            visualDensity: VisualDensity.compact,
-            onPressed: () async {
-              final c = controller;
-              if (kind == _EntityKind.game) {
-                final r = await promptResetMinute(context, scopeLabel: '「${game.name}」', currentValue: game.ownResetMinute, inheritedMinute: c.globalResetMinute, inheritedFromLabel: '默认重置时间');
-                if (r != null) c.setGameReset(game, r.minute);
-              } else if (kind == _EntityKind.server) {
-                final s = server!;
-                final g = c.games.where((g) => g.id == game.id).firstOrNull ?? game;
-                final inherited = g.ownResetMinute ?? c.globalResetMinute;
-                final r = await promptResetMinute(context, scopeLabel: '「${s.name}」', currentValue: s.ownResetMinute, inheritedMinute: inherited, inheritedFromLabel: g.ownResetMinute != null ? '游戏「${g.name}」' : '默认重置时间');
-                if (r != null) c.setServerReset(s, r.minute);
-              }
-            },
-            icon: Icon(Icons.schedule_outlined, size: 17, color: (kind == _EntityKind.game ? game.ownResetMinute : server?.ownResetMinute) != null ? AppColors.green : AppColors.muted),
-          ),
         IconButton(
           tooltip: '改名',
           visualDensity: VisualDensity.compact,
@@ -994,7 +1079,6 @@ class _EditableEntityRow extends StatelessWidget {
             if (v == null || !context.mounted) return;
             if (kind == _EntityKind.account) c.renameAccount(account!, v);
             if (kind == _EntityKind.server) c.renameServer(server!, v);
-            if (kind == _EntityKind.game) c.renameGame(game, v);
           },
           icon: const Icon(Icons.edit_outlined, size: 17),
         ),
@@ -1002,12 +1086,11 @@ class _EditableEntityRow extends StatelessWidget {
           tooltip: '删除',
           visualDensity: VisualDensity.compact,
           onPressed: () async {
-            final extra = kind == _EntityKind.server ? '这个区服下的账号也会从清单移除，历史确认记录保留。' : (kind == _EntityKind.account ? '该账号会从每日清单移除，历史确认记录保留。' : '游戏会从每日清单移除，历史确认记录保留。');
+            final extra = kind == _EntityKind.server ? '这个区服下的账号也会从清单移除，历史确认记录保留。' : '该账号会从每日清单移除，历史确认记录保留。';
             final ok = await confirmDialog(context, title: '移除「$_name」？', message: extra, confirmLabel: '移除', destructive: true);
             if (!ok || !context.mounted) return;
             if (kind == _EntityKind.account) c.deleteAccount(account!);
             if (kind == _EntityKind.server) c.deleteServer(server!);
-            if (kind == _EntityKind.game) c.deleteGame(game);
           },
           icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.muted),
         ),

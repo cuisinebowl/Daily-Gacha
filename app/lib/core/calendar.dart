@@ -60,7 +60,8 @@ DateTime? parseDayKey(String? value) {
   return date;
 }
 
-/// 默认全局重置时间（分钟偏移）：04:00。
+/// 新建游戏的默认每日奖励刷新时间（分钟偏移）：04:00。
+/// 每款游戏各自保存自己的刷新时间，不再有「全局统一修改」。
 const int defaultResetMinute = 4 * 60;
 
 /// 提醒建议默认时间（首日）：21:00，功能默认关闭。
@@ -94,4 +95,13 @@ String formatResetDateTime(DateTime next, {DateTime? now}) {
   final tomorrow = DateTime(ref.year, ref.month, ref.day + 1);
   if (next.year == tomorrow.year && next.month == tomorrow.month && next.day == tomorrow.day) return '明天 $hh';
   return '${next.month} 月 ${next.day} 日 $hh';
+}
+
+/// 刷新时间对话框的预览：从 [now] 开始的下一个刷新时刻。
+DateTime nextResetAfter(DateTime now, int resetMinute) {
+  final r = parseResetMinute(resetMinute);
+  final todayStart = DateTime(now.year, now.month, now.day, r ~/ 60, r % 60);
+  return now.isBefore(todayStart)
+      ? todayStart
+      : DateTime(now.year, now.month, now.day + 1, r ~/ 60, r % 60);
 }

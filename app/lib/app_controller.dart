@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -62,8 +61,6 @@ class AppController extends ChangeNotifier {
   }
 
   DateTime get now => _now();
-  int get globalResetMinute => store.globalResetMinute;
-  String get defaultResetLabel => formatMinute(store.globalResetMinute);
 
   /// 整个首页的自然日期，仅用于标题。
   String get naturalDateLabel => formatNaturalDate(now);
@@ -71,17 +68,17 @@ class AppController extends ChangeNotifier {
   List<GameRow> get games => store.games();
   bool get isEmpty => games.isEmpty;
 
-  int effectiveResetFor(GameRow game, ServerRow server) =>
-      store.effectiveResetMinute(gameReset: game.ownResetMinute, serverReset: server.ownResetMinute);
+  /// 某款游戏的下一次刷新时刻（用于每款游戏旁的预览）。
+  String nextResetLabelForGame(GameRow game) => formatResetDateTime(nextResetAfter(now, game.resetMinute), now: now);
 
-  /// 某个账号所属的那个「今天」。
-  DateTime serviceDayFor(GameRow game, ServerRow server) =>
-      serviceDayAt(now, effectiveResetFor(game, server));
+  /// 这款游戏当前的「今天」。每款游戏只按自己保存的刷新时间换日；
+  /// 同一游戏的所有区服、账号共用这一个日界。
+  DateTime serviceDayFor(GameRow game) => serviceDayAt(now, game.resetMinute);
 
-  String dayKeyFor(GameRow game, ServerRow server) => dayKey(serviceDayFor(game, server));
+  String dayKeyFor(GameRow game) => dayKey(serviceDayFor(game));
 
-  AccountDayView viewFor(GameRow game, ServerRow server, AccountRow account) {
-    final reset = effectiveResetFor(game, server);
+  AccountDayView viewFor(GameRow game, AccountRow account) {
+    final reset = game.resetMinute;
     final day = serviceDayAt(now, reset);
     final todayKey = dayKey(day);
     final yKey = dayKey(DateTime(day.year, day.month, day.day - 1));
@@ -102,7 +99,7 @@ class AppController extends ChangeNotifier {
     for (final s in game.servers) {
       for (final a in s.accounts) {
         total++;
-        if (viewFor(game, s, a).done) done++;
+        if (viewFor(game, a).done) done++;
       }
     }
     return (done: done, total: total);
@@ -110,7 +107,7 @@ class AppController extends ChangeNotifier {
 
   /// 用户亲手标记「每日奖励已领完」。日期按点击这一刻的生效重置时间计算。
   void markDone(GameRow game, ServerRow server, AccountRow account) {
-    final d = dayKeyFor(game, server);
+    final d = dayKeyFor(game);
     store.confirm(account.id, d);
     lastMessage = '已将「${account.name}」标记为今日已领完（$d）';
     notifyListeners();
@@ -118,7 +115,7 @@ class AppController extends ChangeNotifier {
 
   /// 撤回误勾：追加一条「未确认」操作；不会删除历史。
   void withdraw(GameRow game, ServerRow server, AccountRow account) {
-    final d = dayKeyFor(game, server);
+    final d = dayKeyFor(game);
     store.withdraw(account.id, d);
     lastMessage = '已撤回「${account.name}」的今日确认';
     notifyListeners();
@@ -126,7 +123,7 @@ class AppController extends ChangeNotifier {
 
   /// 给上一个已结束的每日窗口补记；原未完成记录仍然保留。
   void makeUp(GameRow game, ServerRow server, AccountRow account) {
-    final today = serviceDayFor(game, server);
+    final today = serviceDayFor(game);
     final y = dayKey(DateTime(today.year, today.month, today.day - 1));
     store.makeUp(account.id, y);
     lastMessage = '已为「${account.name}」补记 $y：奖励已领完（原记录保留）';
@@ -134,14 +131,14 @@ class AppController extends ChangeNotifier {
   }
 
   void withdrawMakeup(GameRow game, ServerRow server, AccountRow account) {
-    final today = serviceDayFor(game, server);
+    final today = serviceDayFor(game);
     final y = dayKey(DateTime(today.year, today.month, today.day - 1));
     store.withdrawMakeup(account.id, y);
     lastMessage = '已撤回「${account.name}」$y 的补记';
     notifyListeners();
   }
 
-  String addGame(String name, {int? resetMinute, bool withDefaultSetup = true}) {
+  String addGame(String name, {int resetMinute = defaultResetMinute, bool withDefaultSetup = true}) {
     final id = store.addGame(name, resetMinute: resetMinute, withDefaultSetup: withDefaultSetup);
     lastMessage = '已添加「${name.trim()}」';
     notifyListeners();
@@ -178,19 +175,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setGameReset(GameRow game, int? minute) {
-    store.setGameReset(game.id, minute);
-    notifyListeners();
-  }
-
-  void setServerReset(ServerRow server, int? minute) {
-    store.setServerReset(server.id, minute);
-    notifyListeners();
-  }
-
-  void setGlobalReset(int minute) {
-    store.globalResetMinute = minute;
-    lastMessage = '默认重置时间已改为 ${formatMinute(minute)}；只影响之后的操作，不改写已有记录';
+  void setGameReset(GameRow game, int minute) {
+    final clean = parseResetMinute(minute);
+    store.setGameReset(game.id, clean);
+    lastMessage = '「${game.name}」的每日刷新时间已设为 ${formatMinute(clean)}；只影响之后的操作，不改写已有记录';
     notifyListeners();
   }
 
@@ -225,11 +213,3 @@ String formatShortDay(String key) {
   if (d == null) return key;
   return '${d.month} 月 ${d.day} 日';
 }
-
-/// 显示在设置页的预览：下一个重置时刻。
-DateTime nextResetAfter(DateTime now, int resetMinute) {
-  final todayStart = DateTime(now.year, now.month, now.day, resetMinute ~/ 60, resetMinute % 60);
-  return now.isBefore(todayStart) ? todayStart : DateTime(now.year, now.month, now.day + 1, resetMinute ~/ 60, resetMinute % 60);
-}
-
-int clampInt(int v, int lo, int hi) => math.min(hi, math.max(lo, v));

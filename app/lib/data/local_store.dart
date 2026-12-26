@@ -30,10 +30,11 @@ class LocalStore {
 
   void _migrate() {
     final v = db.select('PRAGMA user_version').first.columnAt(0) as int;
-    if (v >= 1) return;
+    if (v >= 2) return;
     db.execute('BEGIN');
     try {
-      db.execute('''
+      if (v < 1) {
+        db.execute('''
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS games(
           id TEXT PRIMARY KEY,
@@ -117,17 +118,46 @@ class LocalStore {
           value TEXT NOT NULL
         );
       ''');
-      final stmt = db.prepare('INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)');
-      stmt.execute(['device_id', deviceId]);
-      stmt.execute(['lamport', '0']);
-      stmt.execute(['schema_version', '1']);
-      stmt.close();
-      db.execute('PRAGMA user_version = 1');
+        final stmt = db.prepare('INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)');
+        stmt.execute(['device_id', deviceId]);
+        stmt.execute(['lamport', '0']);
+        stmt.execute(['schema_version', '1']);
+        stmt.close();
+      }
+      if (v < 2) {
+        _migratePerGameReset();
+        _setMeta('schema_version', '2');
+        db.execute('PRAGMA user_version = 2');
+      }
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');
       rethrow;
     }
+  }
+
+  /// v1 → v2：旧库的游戏没有自己的重置时间时继承「全局默认」。
+  /// 从这一版起每款游戏都保存自己的刷新时间：把旧的有效值固化到游戏上，
+  /// 并补一条字段操作，保持「表里的列只是 field_set_ops 的读模型」。
+  /// 每个被固化的游戏单独占一个时钟值，避免同一设备同一时钟的同字段冲突。
+  void _migratePerGameReset() {
+    final rawLegacy = int.tryParse(_setting('global_reset_minute'));
+    final legacy = (rawLegacy != null && rawLegacy >= 0 && rawLegacy <= 1439) ? rawLegacy : defaultResetMinute;
+    final rows = db.select('SELECT id, reset_minute FROM games');
+    for (final r in rows) {
+      final gid = r['id'] as String;
+      final cur = currentFieldValue('game', gid, 'reset_minute');
+      if (cur != null && cur.isNotEmpty) continue;
+      // 旧库里游戏自己有值的（哪怕没有字段日志）优先保留；否则用旧全局默认。
+      final own = r['reset_minute'] as int?;
+      final fallback = (own != null && own >= 0 && own <= 1439) ? own : legacy;
+      final clock = _lamport() + 1;
+      _setMeta('lamport', '$clock');
+      db.execute('UPDATE games SET reset_minute=? WHERE id=?', [fallback, gid]);
+      _addFieldOp(clock, 'game', gid, 'reset_minute', '$fallback');
+    }
+    // 旧的全局默认值已经物化到每款游戏上，这个设置不再参与任何计算。
+    db.execute("DELETE FROM settings WHERE key='global_reset_minute'");
   }
 
   int _lamport() => int.parse(db.select('SELECT value FROM meta WHERE key=?', ['lamport']).single.columnAt(0) as String);
@@ -163,14 +193,15 @@ class LocalStore {
 
   /// 新建游戏。默认同时建一个「默认区服 / 主账号」，方便一步开始用；
   /// 已经准备好自己的区服和账号时传 withDefaultSetup: false。
-  String addGame(String name, {int? resetMinute, bool withDefaultSetup = true}) {
+  String addGame(String name, {int resetMinute = defaultResetMinute, bool withDefaultSetup = true}) {
     final clean = _requireName(name);
+    final reset = parseResetMinute(resetMinute);
     final now = clockNow().toIso8601String();
     return _write((c) {
       final gid = _uuidLike('g');
-      db.execute('INSERT INTO games(id,name,reset_minute,created_at) VALUES(?,?,?,?)',
-          [gid, clean, resetMinute == null ? null : parseResetMinute(resetMinute), now]);
+      db.execute('INSERT INTO games(id,name,reset_minute,created_at) VALUES(?,?,?,?)', [gid, clean, reset, now]);
       _addFieldOp(c, 'game', gid, 'name', clean);
+      _addFieldOp(c, 'game', gid, 'reset_minute', '$reset');
       if (withDefaultSetup) {
         final sid = _uuidLike('s');
         db.execute('INSERT INTO servers(id,game_id,name,created_at) VALUES(?,?,?,?)', [sid, gid, '默认区服', now]);
@@ -222,8 +253,12 @@ class LocalStore {
   void renameServer(String serverId, String name) => _setField('server', serverId, 'name', _requireName(name));
   void renameAccount(String accountId, String name) => _setField('account', accountId, 'name', _requireName(name));
 
-  void setGameReset(String gameId, int? minute) => _setNullAbleField('game', gameId, 'reset_minute', minute);
-  void setServerReset(String serverId, int? minute) => _setNullAbleField('server', serverId, 'reset_minute', minute);
+  /// 每款游戏都必须有自己的刷新时间；不存在「清空 = 继承全局」了。
+  void setGameReset(String gameId, int minute) {
+    final exists = db.select('SELECT 1 FROM games WHERE id=? AND deleted_at IS NULL', [gameId]);
+    if (exists.isEmpty) throw StateError('找不到游戏');
+    _setField('game', gameId, 'reset_minute', '${parseResetMinute(minute)}');
+  }
 
   String _requireName(String name) {
     final clean = name.trim();
@@ -250,16 +285,6 @@ class LocalStore {
       db.execute('UPDATE ${kind}s SET name=? WHERE id=?', [value, entityId]);
     } else if (field == 'reset_minute') {
       db.execute('UPDATE ${kind}s SET reset_minute=? WHERE id=?', [value.isEmpty ? null : int.tryParse(value), entityId]);
-    }
-  }
-
-  void _setNullAbleField(String kind, String entityId, String field, int? minute) {
-    if (minute == null) {
-      final existing = db.select('SELECT id FROM ${kind}s WHERE id=?', [entityId]);
-      if (existing.isEmpty) throw StateError('找不到对象');
-      _setField(kind, entityId, field, '');
-    } else {
-      _setField(kind, entityId, field, '${parseResetMinute(minute)}');
     }
   }
 
@@ -439,7 +464,7 @@ class LocalStore {
     return rows.map((r) => GameRow(
       id: r['id'] as String,
       name: _currentName('game', r['id'] as String, r['name'] as String),
-      ownResetMinute: _parseReset('game', r['id'] as String, r['reset_minute'] as int?),
+      resetMinute: _parseGameReset(r['id'] as String, r['reset_minute'] as int?),
       servers: _serversFor(r['id'] as String),
     )).toList();
   }
@@ -450,7 +475,6 @@ class LocalStore {
       id: r['id'] as String,
       gameId: gameId,
       name: _currentName('server', r['id'] as String, r['name'] as String),
-      ownResetMinute: _parseReset('server', r['id'] as String, r['reset_minute'] as int?),
       accounts: _accountsFor(r['id'] as String),
     )).toList();
   }
@@ -470,21 +494,17 @@ class LocalStore {
     return fallback;
   }
 
-  int? _parseReset(String kind, String id, int? fallback) {
-    final v = currentFieldValue(kind, id, 'reset_minute');
-    if (v == null) return fallback;
-    if (v.isEmpty) return null;
-    return int.tryParse(v) ?? fallback;
+  /// 每款游戏都有自己的刷新时间：先看它自己的字段操作，再看列/兜底。
+  /// 区服不再参与时间计算。
+  int _parseGameReset(String id, int? fallback) {
+    final parsed = int.tryParse(currentFieldValue('game', id, 'reset_minute') ?? '');
+    if (parsed != null && parsed >= 0 && parsed <= 1439) return parsed;
+    final own = fallback;
+    if (own != null && own >= 0 && own <= 1439) return own;
+    return defaultResetMinute;
   }
 
-  // ---------- 设置与每日窗口（M1 默认 04:00） ----------
-
-  /// 当前生效的重置分钟。全局默认 04:00，可修改。
-  int get globalResetMinute => int.tryParse(_setting('global_reset_minute')) ?? defaultResetMinute;
-  set globalResetMinute(int v) => setSetting('global_reset_minute', '${parseResetMinute(v)}');
-
-  /// 指定「当前日」在某设备上的日期。服务器重置优先级：区服自己的 > 游戏自己的 > 默认/全局。
-  int effectiveResetMinute({int? gameReset, int? serverReset}) => serverReset ?? gameReset ?? globalResetMinute;
+  // ---------- 设置 ----------
 
   String _setting(String key) {
     final r = db.select('SELECT value FROM settings WHERE key=?', [key]);
@@ -521,18 +541,18 @@ class LocalStore {
 class GameRow {
   final String id;
   final String name;
-  final int? ownResetMinute;
+  /// 这款游戏自己的每日刷新时间（分钟偏移）；每款游戏必有且独立。
+  final int resetMinute;
   final List<ServerRow> servers;
-  GameRow({required this.id, required this.name, required this.ownResetMinute, required this.servers});
+  GameRow({required this.id, required this.name, required this.resetMinute, required this.servers});
 }
 
 class ServerRow {
   final String id;
   final String gameId;
   final String name;
-  final int? ownResetMinute;
   final List<AccountRow> accounts;
-  ServerRow({required this.id, required this.gameId, required this.name, required this.ownResetMinute, required this.accounts});
+  ServerRow({required this.id, required this.gameId, required this.name, required this.accounts});
 }
 
 class AccountRow {

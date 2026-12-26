@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/calendar.dart';
 import 'theme.dart';
 
-/// 应用内弹窗：名称、重置时间、删除确认都用同一个表单。
+/// 应用内弹窗：名称、刷新时间、删除确认都用同一套表单风格。
 class TextPromptDialog extends StatefulWidget {
   final String title;
   final String hint;
@@ -94,20 +94,21 @@ Future<bool> confirmDialog(BuildContext context, {required String title, require
   return r ?? false;
 }
 
-/// 编辑重置时间：空 = 继承；只有合法的 HH:mm 才保存。
-class ResetTimeDialog extends StatefulWidget {
-  final String scopeLabel;
-  final int? currentValue;
-  final int inheritedMinute;
-  final String inheritedFromLabel;
-  const ResetTimeDialog({super.key, required this.scopeLabel, required this.currentValue, required this.inheritedMinute, required this.inheritedFromLabel});
+/// 每款游戏自己的每日刷新时间：常用时间一点即选，也可以填任意 HH:mm。
+/// 不提供「留空继承全局」——从这一版起每款游戏都保存自己的时间。
+class GameResetDialog extends StatefulWidget {
+  final String gameName;
+  final int initialMinute;
+  final DateTime? now;
+  const GameResetDialog({super.key, required this.gameName, required this.initialMinute, this.now});
 
   @override
-  State<ResetTimeDialog> createState() => _ResetTimeDialogState();
+  State<GameResetDialog> createState() => _GameResetDialogState();
 }
 
-class _ResetTimeDialogState extends State<ResetTimeDialog> {
-  late final TextEditingController _c = TextEditingController(text: widget.currentValue == null ? '' : formatMinute(widget.currentValue!));
+class _GameResetDialogState extends State<GameResetDialog> {
+  static const _presets = [0, 240, 300, 720, 1260];
+  late final TextEditingController _c = TextEditingController(text: formatMinute(widget.initialMinute));
   String? _error;
 
   @override
@@ -116,39 +117,61 @@ class _ResetTimeDialogState extends State<ResetTimeDialog> {
     super.dispose();
   }
 
+  void _pickPreset(int m) {
+    setState(() {
+      _c.text = formatMinute(m);
+      _error = null;
+    });
+  }
+
   void _submit() {
-    final raw = _c.text.trim();
-    if (raw.isEmpty) {
-      Navigator.of(context).pop<({int? minute})>((minute: null));
-      return;
-    }
-    final parsed = tryParseHhmm(raw);
+    final parsed = tryParseHhmm(_c.text);
     if (parsed == null) {
-      setState(() => _error = '请输入 00:00–23:59，例如 04:00；留空表示继承');
+      setState(() => _error = '请输入 00:00–23:59，例如 04:00');
       return;
     }
-    Navigator.of(context).pop<({int? minute})>((minute: parsed));
+    Navigator.of(context).pop<int>(parsed);
   }
 
   @override
   Widget build(BuildContext context) {
+    final parsed = tryParseHhmm(_c.text);
+    final now = widget.now ?? DateTime.now();
     return AlertDialog(
-      title: Text('${widget.scopeLabel}的重置时间'),
+      title: Text('「${widget.gameName}」的每日刷新时间'),
       content: SizedBox(
-        width: 400,
+        width: 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('每日重置时刻按 24 小时制填写。过了这一刻，就算作新的一天。', style: TextStyle(color: AppColors.muted, fontSize: 13, height: 1.6)),
-          const SizedBox(height: 12),
+          const Text('每天过了这个时刻，这款游戏的每日奖励就刷新到新的一天。只影响这一款游戏。', style: TextStyle(color: AppColors.muted, fontSize: 13, height: 1.6)),
+          const SizedBox(height: 14),
+          const Text('常用时间', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.muted)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final m in _presets)
+              ChoiceChip(
+                label: Text(m == parsed ? '${formatMinute(m)}（当前）' : formatMinute(m)),
+                selected: m == parsed,
+                onSelected: (_) => _pickPreset(m),
+                selectedColor: AppColors.greenSoft,
+                backgroundColor: Colors.white.withValues(alpha: 0.6),
+                side: BorderSide(color: m == parsed ? AppColors.green : AppColors.line),
+                labelStyle: TextStyle(fontSize: 13, color: m == parsed ? AppColors.green : AppColors.ink, fontWeight: m == parsed ? FontWeight.w700 : FontWeight.w500),
+              ),
+          ]),
+          const SizedBox(height: 14),
           TextField(
             controller: _c,
-            autofocus: true,
-            decoration: InputDecoration(hintText: '例如 04:00', errorText: _error),
+            decoration: InputDecoration(labelText: '自定义时间（24 小时制 HH:mm）', hintText: '例如 06:00', errorText: _error),
+            onChanged: (_) => setState(() => _error = null),
             onSubmitted: (_) => _submit(),
           ),
+          const SizedBox(height: 10),
+          Text(
+            parsed == null ? '输入合法的 HH:mm 后，这里会预览下一次刷新。' : '下一次刷新：${formatResetDateTime(nextResetAfter(now, parsed), now: now)}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green),
+          ),
           const SizedBox(height: 8),
-          Text('留空 = 继承${widget.inheritedFromLabel}（${formatMinute(widget.inheritedMinute)}）', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
-          const SizedBox(height: 8),
-          const Text('修改只影响之后的操作；已经确认或补记的日期不会改写。', style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+          const Text('修改只影响之后的操作；已经确认或补记的日期不会改写。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
         ]),
       ),
       actions: [
@@ -159,10 +182,10 @@ class _ResetTimeDialogState extends State<ResetTimeDialog> {
   }
 }
 
-Future<({int? minute})?> promptResetMinute(BuildContext context, {required String scopeLabel, required int? currentValue, required int inheritedMinute, required String inheritedFromLabel}) {
-  return showDialog<({int? minute})>(
+Future<int?> promptGameResetMinute(BuildContext context, {required String gameName, required int initialMinute, DateTime? now}) {
+  return showDialog<int>(
     context: context,
-    builder: (_) => ResetTimeDialog(scopeLabel: scopeLabel, currentValue: currentValue, inheritedMinute: inheritedMinute, inheritedFromLabel: inheritedFromLabel),
+    builder: (_) => GameResetDialog(gameName: gameName, initialMinute: initialMinute, now: now),
   );
 }
 

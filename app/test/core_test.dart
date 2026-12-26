@@ -107,7 +107,8 @@ void main() {
       expect(g.name, '原神');
       expect(g.servers.single.name, '默认区服');
       expect(g.servers.single.accounts.single.name, '主账号');
-      expect(g.ownResetMinute, isNull);
+      expect(g.resetMinute, 240);
+      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 2);
       store.addServerAndAccount(gid, '天空岛', '大号');
       store.addServerAndAccount(gid, '天空岛', '小号');
       store.addAccount(g.servers.first.id, '补充号');
@@ -176,39 +177,85 @@ void main() {
       expect(store2.makeupWinner(aid, '2026-12-26'), isNull);
     });
 
-    test('重置时间三级继承：区服 > 游戏 > 全局；改设置不改写已写下的确认日期', () {
-      expect(store.globalResetMinute, 240);
-      final gid = store.addGame('明日方舟');
-      final g = store.games().single;
-      final sid = g.servers.single.id;
-      final aid = g.servers.single.accounts.single.id;
-      // 04:30 在 04:00 重置下属于 12-27。
+    test('每款游戏各自保存刷新时间：互不影响；改时间不改写已写下的确认日期', () {
+      final gidA = store.addGame('明日方舟');
+      final gidB = store.addGame('原神', resetMinute: 300);
+      GameRow a() => store.games().firstWhere((g) => g.id == gidA);
+      GameRow b() => store.games().firstWhere((g) => g.id == gidB);
+      expect(a().resetMinute, 240);
+      expect(b().resetMinute, 300);
+      final aid = a().servers.single.accounts.single.id;
+      // 04:30 在 04:00 刷新下属于 12-27；在 05:00 刷新下仍属于 12-26。
       final now = DateTime(2026, 12, 27, 4, 30);
-      int eff() {
-        final gg = store.games().single;
-        final s = gg.servers.single;
-        return store.effectiveResetMinute(gameReset: gg.ownResetMinute, serverReset: s.ownResetMinute);
-      }
-
-      expect(dayKey(serviceDayAt(now, eff())), '2026-12-27');
+      expect(dayKey(serviceDayAt(now, a().resetMinute)), '2026-12-27');
+      expect(dayKey(serviceDayAt(now, b().resetMinute)), '2026-12-26');
       store.confirm(aid, '2026-12-27');
-      expect(eff(), 240);
-      store.setGameReset(gid, 300);
-      expect(eff(), 300);
-      expect(dayKey(serviceDayAt(now, eff())), '2026-12-26', reason: '05:00 重置下 04:30 仍属于前一天');
+      store.setGameReset(gidA, 300);
+      expect(a().resetMinute, 300);
+      expect(b().resetMinute, 300, reason: '改 A 的时间不能动 B');
+      expect(dayKey(serviceDayAt(now, a().resetMinute)), '2026-12-26', reason: '05:00 刷新下 04:30 仍属于前一天');
       // 之前的确认仍归属 12-27，没有被改写。
       expect(store.confirmWinner(aid, '2026-12-27')!.completed, isTrue);
       expect(store.confirmWinner(aid, '2026-12-26'), isNull);
-      store.setServerReset(sid, 0);
-      expect(eff(), 0);
-      store.setServerReset(sid, null);
-      expect(eff(), 300, reason: '区服清空后继承游戏');
-      store.setGameReset(gid, null);
-      expect(eff(), 240, reason: '游戏清空后继承全局');
-      store.globalResetMinute = 1260;
-      expect(eff(), 1260);
-      expect(store.globalResetMinute, 1260);
-      store.globalResetMinute = 240;
+      // 同一游戏下再加一个区服，仍然只有游戏自己的这一个刷新时间（区服不再单独覆盖）。
+      store.addServer(gidA, '国际服');
+      expect(a().servers.length, 2);
+      expect(a().resetMinute, 300);
+      store.setGameReset(gidB, 1260);
+      expect(a().resetMinute, 300, reason: '改 B 的时间不能动 A');
+      expect(b().resetMinute, 1260);
+      // 每次修改都追加字段操作，旧值仍在日志里。
+      final ops = store.db.select("SELECT value FROM field_set_ops WHERE entity_kind='game' AND entity_id=? AND field='reset_minute' ORDER BY clock", [gidA]);
+      expect(ops.map((r) => r['value']), ['240', '300']);
+      expect(() => store.setGameReset(gidA, 1440), throwsRangeError);
+      expect(() => store.setGameReset('missing', 240), throwsStateError);
+    });
+
+    test('旧库迁移：把原来生效的刷新时间固化到每款游戏上，并补字段日志；旧全局设置不再保留', () {
+      final gidA = store.addGame('游戏甲');
+      final gidB = store.addGame('游戏乙');
+      final gidC = store.addGame('游戏丙', resetMinute: 720);
+      // 还原成 v1 的旧状态：
+      // A、B 没有自己的刷新时间；C 只有旧版 addGame 写下的列值、没有字段日志。
+      // 旧的全局默认是 05:00。
+      store.db.execute("DELETE FROM field_set_ops WHERE field='reset_minute'");
+      store.db.execute('UPDATE games SET reset_minute=NULL WHERE id=?', [gidA]);
+      store.db.execute('UPDATE games SET reset_minute=NULL WHERE id=?', [gidB]);
+      store.db.execute("INSERT INTO settings(key,value) VALUES('global_reset_minute','300')");
+      store.db.execute('PRAGMA user_version = 1');
+      store.close();
+      store = open();
+      int resetOf(String id) => store.games().firstWhere((g) => g.id == id).resetMinute;
+      expect(resetOf(gidA), 300, reason: '没有自己的时间，继承旧全局默认 05:00');
+      expect(resetOf(gidB), 300);
+      expect(resetOf(gidC), 720, reason: '旧库里游戏自己有的值保留，不被全局默认盖掉');
+      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 2);
+      expect(store.db.select("SELECT value FROM settings WHERE key='global_reset_minute'"), isEmpty);
+      final ops = store.db.select("SELECT entity_id, value, clock, device_id FROM field_set_ops WHERE field='reset_minute' ORDER BY clock");
+      expect(ops.length, 3);
+      expect({for (final r in ops) r['entity_id']: r['value']}, {gidA: '300', gidB: '300', gidC: '720'});
+      expect(ops.map((r) => r['clock']).toSet().length, 3, reason: '迁移给每款游戏单独一个时钟');
+      // 迁移后各管各的：改一款不影响其他款，重开也不回退。
+      store.setGameReset(gidA, 390);
+      expect(resetOf(gidA), 390);
+      expect(resetOf(gidB), 300);
+      expect(resetOf(gidC), 720);
+      store.close();
+      store = open();
+      expect(resetOf(gidA), 390);
+      expect(resetOf(gidB), 300);
+      expect(resetOf(gidC), 720);
+    });
+
+    test('没有 reset 字段操作的旧游戏兜底 04:00；新建游戏的刷新时间会写进字段日志', () {
+      final gid = store.addGame('测试游戏', resetMinute: 390, withDefaultSetup: false);
+      expect(store.games().single.resetMinute, 390);
+      expect(store.games().single.servers, isEmpty);
+      final op = store.db.select("SELECT value, clock FROM field_set_ops WHERE entity_kind='game' AND entity_id=? AND field='reset_minute'", [gid]).single;
+      expect(op['value'], '390');
+      // 模拟一条没有字段操作、列也为空的旧行：读出来应是兜底 04:00，而不是 null。
+      store.db.execute("INSERT INTO games(id,name,created_at) VALUES('bare-old-game','旧游戏','2026-01-01T00:00:00Z')");
+      expect(store.games().firstWhere((g) => g.id == 'bare-old-game').resetMinute, 240);
     });
 
     test('软删除：清单隐藏、历史确认保留、再次添加同游戏不受影响', () {

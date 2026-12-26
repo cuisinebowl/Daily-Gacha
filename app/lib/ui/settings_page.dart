@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
-import '../core/calendar.dart';
 import 'dialogs.dart';
 import 'theme.dart';
 
@@ -22,7 +21,7 @@ class AboutDialog extends StatelessWidget {
             const SizedBox(height: 8),
             const Text('这是一个单机自用工具：手动添加游戏、区服、账号，每天亲手确认一次「每日奖励已领完」。不需要登录，不联网。', style: TextStyle(fontSize: 13.5, height: 1.65)),
             const SizedBox(height: 14),
-            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记昨日并保留原记录；全局/游戏/区服三级重置时间；本地 SQLite 落盘。'),
+            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记昨日并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。'),
             const _AboutItem(icon: Icons.schedule_outlined, text: '尚未具备：自动发现本机游戏目录、自动抓取启动记录、系统通知/托盘、离线待办的后台运行。'),
             const _AboutItem(icon: Icons.sync_disabled_rounded, text: '尚未具备：多设备同步（计划用导出文件 + Tailscale 手动交换，最后写入胜出、补记保留原记录；目前还没有导出/导入）。'),
             const SizedBox(height: 10),
@@ -55,7 +54,7 @@ class _AboutItem extends StatelessWidget {
   }
 }
 
-/// 设置页：默认重置时间、记录统计（只读、诚实的边界说明）。
+/// 设置页：每游戏刷新时间的入口说明、记录统计、诚实的边界说明。
 class SettingsPage extends StatelessWidget {
   final AppController controller;
   const SettingsPage({super.key, required this.controller});
@@ -64,42 +63,27 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final totalAccounts = c.games.fold<int>(0, (n, g) => n + g.servers.fold<int>(0, (m, s) => m + s.accounts.length));
-    final reset = c.globalResetMinute;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(28, 28, 28, 44),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const PageHeader(icon: Icons.tune_rounded, title: '设置', subtitle: '第一版只保留每天会用到的开关，其余保持默认值。'),
+            const PageHeader(icon: Icons.tune_rounded, title: '设置', subtitle: '本机数据与边界说明；每日刷新时间在每款游戏上单独设置。'),
             const SizedBox(height: 24),
             Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('每日重置时间', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                const Text('过了这个时刻，每日清单就算新的一天。默认 04:00，适合大多数二游的日服务器。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.6)),
-                const SizedBox(height: 14),
-                Row(children: [
-                  const Text('下一次重置：', style: TextStyle(fontSize: 13.5, color: AppColors.muted)),
-                  Text(formatResetDateTime(nextResetAfter(c.now, reset)), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                ]),
-                const SizedBox(height: 14),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final m in const [0, 240, 300, 720, 1260])
-                    ChoiceChip(
-                      label: Text(m == reset ? '${formatMinute(m)}（当前）' : formatMinute(m)),
-                      selected: m == reset,
-                      onSelected: (_) => c.setGlobalReset(m),
-                      selectedColor: AppColors.greenSoft,
-                      backgroundColor: Colors.white.withValues(alpha: 0.6),
-                      side: BorderSide(color: m == reset ? AppColors.green : AppColors.line),
-                      labelStyle: TextStyle(fontSize: 13, color: m == reset ? AppColors.green : AppColors.ink, fontWeight: m == reset ? FontWeight.w700 : FontWeight.w500),
-                    ),
-                ]),
-                const SizedBox(height: 10),
-                const Text('修改只影响之后的确认与补记，不会改写已有记录。也可以在某款游戏或某个区服单独设置更早/更晚的重置时间；区服优先于游戏，游戏优先于这里的默认值。', style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.65)),
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(16)),
+              child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.schedule_outlined, color: AppColors.green, size: 21),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '每款游戏的每日刷新时间在「今日清单」里对应游戏的名称旁设置（新游戏默认 04:00）。点「每日 04:00 刷新」即可修改；每款游戏各自保存、互不影响。',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.6),
+                  ),
+                ),
               ]),
             ),
             const SizedBox(height: 16),
