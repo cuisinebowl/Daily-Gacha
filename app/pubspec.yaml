@@ -31,10 +31,10 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
-
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
+  # 第一版不引入 Flutter 插件：本机没有创建符号链接的特权，而插件注册需要它。
+  # SQLite 通过 sqlite3 的 native asset 构建钩子接入（含 SQLite 本体）。
+  sqlite3: ^3.9.4
+  path: ^1.9.1
 
 dev_dependencies:
   flutter_test:

@@ -1,0 +1,1017 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app_controller.dart';
+import '../core/calendar.dart';
+import '../data/local_store.dart';
+import 'dialogs.dart';
+import 'settings_page.dart';
+import 'theme.dart';
+
+/// 应用外壳：左侧导航 + 中间内容 + 右侧账号明细。
+/// 宽度不足 980 时把右侧面板折叠到下方（Android 手机竖屏走这条路径）。
+class HomePage extends StatefulWidget {
+  final AppController controller;
+  const HomePage({super.key, required this.controller});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _section = 0; // 0 = 今日, 1 = 设置
+  String? _selectedGameId;
+  String? _lastMessage;
+  final _scaffoldKey = GlobalKey<ScaffoldMessengerState>();
+
+  AppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    c.startTicker();
+    _selectedGameId = c.games.isEmpty ? null : c.games.first.id;
+  }
+
+  void _showMessageIfAny() {
+    final msg = c.lastMessage;
+    if (msg != null && msg != _lastMessage) {
+      _lastMessage = msg;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final m = _scaffoldKey.currentState;
+        m?.hideCurrentSnackBar();
+        m?.showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+        c.clearMessage();
+      });
+    }
+  }
+
+  Future<void> _addGameDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _GameSetupDialog(controller: c, gameId: null, onCreated: (id) {
+        if (mounted) {
+          setState(() {
+            _selectedGameId = id;
+            _section = 0;
+          });
+        }
+      }),
+    );
+  }
+
+  void _openGameEditor(GameRow game) {
+    showDialog<void>(context: context, builder: (_) => _GameSetupDialog(controller: c, gameId: game.id));
+  }
+
+  Future<void> _deleteSelected(GameRow game) async {
+    final ok = await confirmDialog(
+      context,
+      title: '从清单移除「${game.name}」？',
+      message: '游戏、区服与账号会从每日清单里消失。已经写下的确认和补记历史会保留在本地数据中。',
+      confirmLabel: '移除',
+      destructive: true,
+    );
+    if (ok && mounted) {
+      c.deleteGame(game);
+      setState(() => _selectedGameId = c.games.isEmpty ? null : c.games.first.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _showMessageIfAny();
+    final games = c.games;
+    final selected = games.where((g) => g.id == _selectedGameId).firstOrNull ?? games.firstOrNull;
+    return ScaffoldMessenger(
+      key: _scaffoldKey,
+      child: Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 1020;
+            if (!wide) {
+              return Column(children: [
+                _TopBar(section: _section, onSelect: (i) => setState(() => _section = i), onAdd: _addGameDialog),
+                const Divider(height: 1),
+                Expanded(
+                  child: _section == 0
+                      ? (selected == null ? const _EmptyState() : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog))
+                      : SettingsPage(controller: c),
+                ),
+              ]);
+            }
+            return Row(children: [
+              _SideRail(section: _section, onSelect: (i) => setState(() => _section = i)),
+              Expanded(
+                child: _section == 0
+                    ? _TodayScreen(
+                        controller: c,
+                        selectedId: selected?.id,
+                        onSelect: (id) => setState(() => _selectedGameId = id),
+                        onAdd: _addGameDialog,
+                        onEdit: selected == null ? null : () => _openGameEditor(selected),
+                        onDelete: selected == null ? null : () => _deleteSelected(selected),
+                      )
+                    : SettingsPage(controller: c),
+              ),
+            ]);
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+/// 桌面左侧导航栏。
+class _SideRail extends StatelessWidget {
+  final int section;
+  final ValueChanged<int> onSelect;
+  const _SideRail({required this.section, required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 208,
+      color: AppColors.surface,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(22, 26, 22, 22),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _BrandMark(size: 38),
+            SizedBox(height: 12),
+            Text('每日二游', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: 0.2)),
+            Text('Daily Gacha', style: TextStyle(fontSize: 12, color: AppColors.muted, letterSpacing: 0.6)),
+          ]),
+        ),
+        _navItem(0, Icons.checklist_rounded, '今日清单'),
+        _navItem(1, Icons.tune_rounded, '设置'),
+        const Spacer(),
+        Container(
+          margin: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(14)),
+          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Icon(Icons.wifi_off_rounded, size: 15, color: AppColors.green), SizedBox(width: 6), Text('离线可用', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green))]),
+            SizedBox(height: 6),
+            Text('所有记录只保存在这台设备上。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _navItem(int index, IconData icon, String label) {
+    final active = section == index;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      child: Material(
+        color: active ? AppColors.greenSoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => onSelect(index),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(children: [
+              Icon(icon, size: 20, color: active ? AppColors.green : AppColors.muted),
+              const SizedBox(width: 10),
+              Text(label, style: TextStyle(fontSize: 14.5, fontWeight: active ? FontWeight.w700 : FontWeight.w500, color: active ? AppColors.green : AppColors.ink)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BrandMark extends StatelessWidget {
+  final double size;
+  const _BrandMark({this.size = 40});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: AppColors.green, borderRadius: BorderRadius.circular(size * 0.32)),
+      child: Icon(Icons.notifications_none_rounded, size: size * 0.55, color: const Color(0xFFF7F2E4)),
+    );
+  }
+}
+
+/// 窄屏顶栏。
+class _TopBar extends StatelessWidget {
+  final int section;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onAdd;
+  const _TopBar({required this.section, required this.onSelect, required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.surface,
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      child: Row(children: [
+        const _BrandMark(size: 34),
+        const SizedBox(width: 10),
+        const Text('每日二游', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Spacer(),
+        TextButton(onPressed: () => onSelect(0), child: Text('今日', style: TextStyle(fontWeight: section == 0 ? FontWeight.w800 : FontWeight.w500))),
+        TextButton(onPressed: () => onSelect(1), child: Text('设置', style: TextStyle(fontWeight: section == 1 ? FontWeight.w800 : FontWeight.w500))),
+        if (section == 0) IconButton(onPressed: onAdd, tooltip: '添加游戏', icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.green)),
+      ]),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(26)),
+              child: const Icon(Icons.playlist_add_check_circle_outlined, size: 42, color: AppColors.green),
+            ),
+            const SizedBox(height: 22),
+            const Text('今天要玩的，还没列上来', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 10),
+            const Text('手动添加一款在玩的游戏，再填上区服和账号。\n之后每天只要做一次确认：每日奖励领完了吗？', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: AppColors.muted, height: 1.7)),
+            const SizedBox(height: 22),
+            FilledButton.icon(onPressed: () => _addFromEmpty(context), icon: const Icon(Icons.add_rounded, size: 19), label: const Text('添加第一款游戏')),
+            const SizedBox(height: 16),
+            const Text('自动发现本机游戏目录在后续里程碑提供。', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _addFromEmpty(BuildContext context) {
+    // 通过祖先的 HomePage 回调打开同一个添加对话框。
+    final state = context.findAncestorStateOfType<_HomePageState>();
+    state?._addGameDialog();
+  }
+}
+
+/// 桌面主区：标题 + 游戏今日总览 + 选中游戏的账号列表。
+class _TodayScreen extends StatelessWidget {
+  final AppController controller;
+  final String? selectedId;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onAdd;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+  final bool embedded;
+  const _TodayScreen({
+    required this.controller,
+    required this.selectedId,
+    required this.onSelect,
+    required this.onAdd,
+    this.onEdit,
+    this.onDelete,
+    this.embedded = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final games = c.games;
+    final selected = games.where((g) => g.id == selectedId).firstOrNull;
+    return Column(children: [
+      Container(
+        padding: EdgeInsets.fromLTRB(embedded ? 20 : 32, embedded ? 18 : 28, 24, 18),
+        color: AppColors.bg,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('今日清单', style: TextStyle(fontSize: embedded ? 24 : 29, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+              const SizedBox(height: 5),
+              Text('${c.naturalDateLabel} · 默认 ${c.defaultResetLabel} 重置', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+            ]),
+          ),
+          FilledButton.icon(onPressed: onAdd, icon: const Icon(Icons.add_rounded, size: 19), label: const Text('添加游戏')),
+        ]),
+      ),
+      if (selected == null)
+        const Expanded(child: _EmptyState())
+      else
+        Expanded(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(embedded ? 16 : 32, 8, embedded ? 16 : 32, 40),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: embedded
+                    ? Column(children: [
+                        _GameChips(controller: c, games: games, selectedId: selected.id, onSelect: onSelect),
+                        const SizedBox(height: 14),
+                        _GameCard(controller: c, game: selected, onEdit: onEdit, onDelete: onDelete, compact: true),
+                      ])
+                    : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        SizedBox(
+                          width: 316,
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            _GameChips(controller: c, games: games, selectedId: selected.id, onSelect: onSelect, vertical: true),
+                            if (onEdit != null) ...[
+                              const SizedBox(height: 12),
+                              _SelectedGameCard(controller: c, game: selected, onEdit: onEdit!, onDelete: onDelete),
+                            ],
+                          ]),
+                        ),
+                        const SizedBox(width: 26),
+                        Expanded(child: _GameCard(controller: c, game: selected, onEdit: onEdit, onDelete: onDelete)),
+                      ]),
+              ),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// 手机版今日页：先选游戏，再在下方展示该游戏。
+class _MobileToday extends StatelessWidget {
+  final AppController controller;
+  final String selectedId;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onAdd;
+  const _MobileToday({required this.controller, required this.selectedId, required this.onSelect, required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.findAncestorStateOfType<_HomePageState>();
+    return _TodayScreen(
+      controller: controller,
+      selectedId: selectedId,
+      onSelect: onSelect,
+      onAdd: onAdd,
+      onEdit: () {
+        final g = controller.games.where((g) => g.id == selectedId).firstOrNull;
+        if (g != null) state?._openGameEditor(g);
+      },
+      onDelete: () {
+        final g = controller.games.where((g) => g.id == selectedId).firstOrNull;
+        if (g != null) state?._deleteSelected(g);
+      },
+      embedded: true,
+    );
+  }
+}
+
+class _GameChips extends StatelessWidget {
+  final AppController controller;
+  final List<GameRow> games;
+  final String selectedId;
+  final ValueChanged<String> onSelect;
+  final bool vertical;
+  const _GameChips({required this.controller, required this.games, required this.selectedId, required this.onSelect, this.vertical = false});
+
+  @override
+  Widget build(BuildContext context) {
+    if (vertical) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text('我的游戏', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.muted, letterSpacing: 0.4)),
+        ),
+        for (final g in games) Padding(padding: const EdgeInsets.only(bottom: 8), child: _tile(context, g)),
+      ]);
+    }
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: games.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (_, i) => _chip(games[i]),
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, GameRow g) {
+    final active = g.id == selectedId;
+    final s = controller.summaryFor(g);
+    return Material(
+      color: active ? AppColors.surface : AppColors.surface.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => onSelect(g.id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: active ? AppColors.green : AppColors.line, width: active ? 1.4 : 1),
+          ),
+          child: Row(children: [
+            Container(width: 4, height: 30, decoration: BoxDecoration(color: active ? AppColors.green : AppColors.line, borderRadius: BorderRadius.circular(4))),
+            const SizedBox(width: 10),
+            Expanded(child: Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: active ? FontWeight.w700 : FontWeight.w500))),
+            const SizedBox(width: 6),
+            Text('${s.done}/${s.total}', style: TextStyle(fontSize: 12.5, color: s.total > 0 && s.done == s.total ? AppColors.green : AppColors.muted, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(GameRow g) {
+    final active = g.id == selectedId;
+    return Material(
+      color: active ? AppColors.green : AppColors.surface,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => onSelect(g.id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          child: Text(g.name, style: TextStyle(fontSize: 14, color: active ? Colors.white : AppColors.ink, fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
+        ),
+      ),
+    );
+  }
+}
+
+/// 左栏下半：选中游戏的摘要与设置入口。
+class _SelectedGameCard extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final VoidCallback onEdit;
+  final VoidCallback? onDelete;
+  const _SelectedGameCard({required this.controller, required this.game, required this.onEdit, this.onDelete});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = controller.summaryFor(game);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+          if (s.total > 0 && s.done == s.total) const Pill(text: '今日完成', foreground: AppColors.green, background: AppColors.greenSoft),
+        ]),
+        const SizedBox(height: 8),
+        Text(s.total == 0 ? '还没有区服或账号' : '今日已确认 ${s.done} / ${s.total} 个账号', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+        const SizedBox(height: 14),
+        Row(children: [
+          OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('编辑区服 / 账号')),
+          if (onDelete != null) ...[
+            const SizedBox(width: 6),
+            IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.muted)),
+          ],
+        ]),
+      ]),
+    );
+  }
+}
+
+/// 选中游戏的详情：区服 → 账号，每个账号一张可确认的卡。
+class _GameCard extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+  final bool compact;
+  const _GameCard({required this.controller, required this.game, this.onEdit, this.onDelete, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (compact)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(children: [
+            Expanded(child: Text(game.name, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+            if (onEdit != null) OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('管理')),
+            if (onDelete != null) IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, color: AppColors.muted)),
+          ]),
+        ),
+      if (game.servers.isEmpty)
+        _SetupPrompt(game: game, onEdit: onEdit)
+      else
+        for (final server in game.servers) ...[
+          _ServerBlock(controller: c, game: game, server: server, onEdit: onEdit),
+          const SizedBox(height: 18),
+        ],
+    ]);
+  }
+}
+
+class _SetupPrompt extends StatelessWidget {
+  final GameRow game;
+  final VoidCallback? onEdit;
+  const _SetupPrompt({required this.game, this.onEdit});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.account_tree_outlined, color: AppColors.green, size: 26),
+        const SizedBox(height: 12),
+        Text('给「${game.name}」加上区服和账号', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        const Text('每日奖励按账号记录。先建一个区服（只有一个区服也可以），再把要玩的账号加进去。', style: TextStyle(fontSize: 13.5, color: AppColors.muted, height: 1.6)),
+        const SizedBox(height: 14),
+        FilledButton.icon(onPressed: onEdit, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('设置区服和账号')),
+      ]),
+    );
+  }
+}
+
+class _ServerBlock extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final ServerRow server;
+  final VoidCallback? onEdit;
+  const _ServerBlock({required this.controller, required this.game, required this.server, this.onEdit});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final reset = c.effectiveResetFor(game, server);
+    final dayLabel = c.dayKeyFor(game, server);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        child: Row(children: [
+          const Icon(Icons.dns_outlined, size: 17, color: AppColors.muted),
+          const SizedBox(width: 7),
+          Expanded(child: Text(server.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+          Text('${formatShortDay(dayLabel)} · ${formatMinute(reset)} 重置', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      if (server.accounts.isEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+          child: Row(children: [
+            const Expanded(child: Text('这个区服还没有账号', style: TextStyle(fontSize: 13.5, color: AppColors.muted))),
+            TextButton.icon(onPressed: onEdit, icon: const Icon(Icons.person_add_alt_1_outlined, size: 17), label: const Text('添加账号')),
+          ]),
+        )
+      else
+        for (final account in server.accounts) ...[
+          _AccountCard(controller: c, game: game, server: server, account: account),
+          const SizedBox(height: 10),
+        ],
+    ]);
+  }
+}
+
+/// 单个账号今天的卡片：唯一的大动作是确认「每日奖励已领完」。
+class _AccountCard extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final ServerRow server;
+  final AccountRow account;
+  const _AccountCard({required this.controller, required this.game, required this.server, required this.account});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final v = c.viewFor(game, server, account);
+    final done = v.done;
+    final Color accent = done ? AppColors.green : (v.launchesToday ? AppColors.amber : AppColors.muted);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      decoration: BoxDecoration(
+        color: done ? const Color(0xFFF2F8F3) : AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: done ? const Color(0xFFB8D5C2) : AppColors.line, width: done ? 1.4 : 1),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: done ? AppColors.green : AppColors.greenSoft, shape: BoxShape.circle),
+            child: done ? const Icon(Icons.check_rounded, size: 18, color: Colors.white) : Text(account.name.isEmpty ? '?' : account.name.characters.first, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.green)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(account.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+          Pill(
+            text: v.statusLabel,
+            foreground: accent,
+            background: done ? AppColors.greenSoft : (v.launchesToday ? AppColors.amberSoft : AppColors.bg),
+            icon: done ? Icons.check_circle_rounded : null,
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          if (!done)
+            FilledButton.icon(
+              onPressed: () => c.markDone(game, server, account),
+              icon: const Icon(Icons.check_rounded, size: 18),
+              label: const Text('每日奖励已领完'),
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: () => c.withdraw(game, server, account),
+              icon: const Icon(Icons.undo_rounded, size: 17),
+              label: const Text('撤回'),
+            ),
+          if (!done) ...[
+            const SizedBox(width: 6),
+            TextButton(
+              onPressed: () => showDialog<void>(context: context, builder: (_) => _HowToDialog(controller: c, game: game, server: server, account: account)),
+              child: const Text('没领完 / 补记'),
+            ),
+          ],
+        ]),
+        if (!done && v.withdrawn) ...[
+          const SizedBox(height: 2),
+          const Text('今天之前确认过，现已撤回；重新确认即可。', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        ],
+        const SizedBox(height: 8),
+        _Footline(controller: c, game: game, server: server, account: account, view: v),
+      ]),
+    );
+  }
+}
+
+/// 卡片底部：昨日补记的可发现入口 + 按生效规则算出的小字。
+class _Footline extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final ServerRow server;
+  final AccountRow account;
+  final AccountDayView view;
+  const _Footline({required this.controller, required this.game, required this.server, required this.account, required this.view});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final v = view;
+    final yesterdayDone = v.yesterdaysConfirmation?.completed == true;
+    final madeUp = v.madeUp;
+    return Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      if (madeUp)
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          const Pill(text: '昨日已补记', foreground: AppColors.green, background: AppColors.greenSoft, icon: Icons.history_rounded),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () => c.withdrawMakeup(game, server, account),
+            borderRadius: BorderRadius.circular(6),
+            child: const Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4), child: Text('撤回补记', style: TextStyle(fontSize: 12, color: AppColors.muted, decoration: TextDecoration.underline))),
+          ),
+        ])
+      else if (v.yesterdaysMakeup != null)
+        const Pill(text: '昨日已撤回补记', foreground: AppColors.muted, background: AppColors.bg)
+      else if (!yesterdayDone)
+        InkWell(
+          onTap: () => showDialog<void>(context: context, builder: (_) => _MakeupDialog(controller: c, game: game, server: server, account: account)),
+          borderRadius: BorderRadius.circular(6),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Text('昨天没来得及确认？补记', style: TextStyle(fontSize: 12.5, color: AppColors.green, fontWeight: FontWeight.w600)),
+          ),
+        )
+      else
+        const Text('昨天已完成', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      if (v.launchesToday) const Text('本机今天见过该游戏启动 · 仅作提示', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+    ]);
+  }
+}
+
+/// 解释三种情况：没玩、玩了没领完、昨天忘了确认（补记）。
+/// 这三种都不写「已完成」；只有点「每日奖励已领完」才会写确认。
+class _HowToDialog extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final ServerRow server;
+  final AccountRow account;
+  const _HowToDialog({required this.controller, required this.game, required this.server, required this.account});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final today = c.dayKeyFor(game, server);
+    return AlertDialog(
+      title: const Text('今天还没确认？'),
+      content: SizedBox(
+        width: 430,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('账号：${account.name}　·　记录日期：$today', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+          const SizedBox(height: 14),
+          const _OptionRow(icon: Icons.done_all_rounded, title: '每天领完了', text: '直接关闭本窗口，点卡片上的「每日奖励已领完」。'),
+          const Divider(height: 20),
+          const _OptionRow(icon: Icons.radio_button_unchecked_rounded, title: '今天没玩，或玩了但每日奖励没领完', text: '什么都不用点，保持「尚未确认」就是真实的未完成状态。'),
+          const Divider(height: 20),
+          const _OptionRow(icon: Icons.history_rounded, title: '今天已经领完，但昨天忘了确认', text: '点下面的按钮给昨天补记。昨天的「未完成」记录会原样保留，同时记为已补记。'),
+          if (today != c.dayKeyFor(game, server)) const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          const Text('第一版不自动判断有没有领奖：游戏启动过只说明打开过，不能代表某个账号领完奖励。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('知道了')),
+        FilledButton.icon(
+          onPressed: () {
+            Navigator.of(context).pop();
+            c.makeUp(game, server, account);
+          },
+          icon: const Icon(Icons.history_rounded, size: 17),
+          label: const Text('给昨天补记'),
+        ),
+      ],
+    );
+  }
+}
+
+class _OptionRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const _OptionRow({required this.icon, required this.title, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.only(top: 2), child: Icon(icon, size: 19, color: AppColors.green)),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 3),
+          Text(text, style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// 补记昨天的二次确认：写清会记录哪一天、原记录保留。
+class _MakeupDialog extends StatelessWidget {
+  final AppController controller;
+  final GameRow game;
+  final ServerRow server;
+  final AccountRow account;
+  const _MakeupDialog({required this.controller, required this.game, required this.server, required this.account});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final today = c.serviceDayFor(game, server);
+    final y = dayKey(DateTime(today.year, today.month, today.day - 1));
+    final yDone = c.store.confirmWinner(account.id, y)?.completed == true;
+    return AlertDialog(
+      title: const Text('给昨天补记'),
+      content: SizedBox(
+        width: 420,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('账号：${account.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          Text('将给 ${formatShortDay(y)}（$y）补记「每日奖励已领完」。', style: const TextStyle(fontSize: 14, height: 1.6)),
+          const SizedBox(height: 8),
+          Text(
+            yDone ? '这一天此前已经确认过，不需要再补记。' : '昨天原本的记录（未完成 / 未确认）会原样保留；补记是一条单独的记录，可以撤回。不会改动今天的状态。',
+            style: const TextStyle(fontSize: 13, color: AppColors.muted, height: 1.6),
+          ),
+          const SizedBox(height: 12),
+          const Text('只支持补记上一个已结束的每日窗口；更早的日期不在第一版范围内。', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          onPressed: yDone
+              ? null
+              : () {
+                  Navigator.of(context).pop();
+                  c.makeUp(game, server, account);
+                },
+          child: const Text('确认补记'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 添加游戏时的一步式设置：只填游戏名、区服名、账号名，就能开始用。
+class _GameSetupDialog extends StatefulWidget {
+  final AppController controller;
+  final String? gameId; // null = 新建
+  final ValueChanged<String>? onCreated;
+  const _GameSetupDialog({required this.controller, this.gameId, this.onCreated});
+
+  @override
+  State<_GameSetupDialog> createState() => _GameSetupDialogState();
+}
+
+class _GameSetupDialogState extends State<_GameSetupDialog> {
+  late final String? _gameId = widget.gameId;
+  final _gameName = TextEditingController();
+  final _serverName = TextEditingController();
+  final _accountName = TextEditingController(text: '主账号');
+  String? _error;
+
+  @override
+  void dispose() {
+    _gameName.dispose();
+    _serverName.dispose();
+    _accountName.dispose();
+    super.dispose();
+  }
+
+  GameRow? get _game => widget.controller.games.where((g) => g.id == _gameId).firstOrNull;
+
+  void _saveNewGame() {
+    final c = widget.controller;
+    final gname = _gameName.text.trim();
+    if (gname.isEmpty) {
+      setState(() => _error = '先填一个游戏名称');
+      return;
+    }
+    try {
+      final sn = _serverName.text.trim();
+      final an = _accountName.text.trim();
+      final String gid;
+      if (sn.isEmpty) {
+        gid = c.addGame(gname); // 默认区服 + 主账号
+      } else {
+        gid = c.addGame(gname, withDefaultSetup: false);
+        c.addServerAndAccount(gid, sn, an);
+      }
+      widget.onCreated?.call(gid);
+      Navigator.of(context).pop();
+    } catch (e) {
+      setState(() => _error = '保存失败：$e');
+    }
+  }
+
+  void _addServerAndAccount() {
+    final c = widget.controller;
+    final gid = _gameId;
+    if (gid == null) return;
+    final sn = _serverName.text.trim();
+    if (sn.isEmpty) {
+      setState(() => _error = '请先填区服名称');
+      return;
+    }
+    try {
+      c.addServerAndAccount(gid, sn, _accountName.text.trim());
+      _serverName.clear();
+      _accountName.text = '主账号';
+      setState(() => _error = null);
+    } catch (e) {
+      setState(() => _error = '保存失败：$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final editing = _game;
+    final servers = editing?.servers ?? const <ServerRow>[];
+    return AlertDialog(
+      title: Text(editing == null ? '添加游戏' : '「${editing.name}」的区服与账号'),
+      content: SizedBox(
+        width: 470,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (editing == null) ...[
+              const Text('先建立游戏，再添加一个区服和账号（稍后都可以再改）。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
+              const SizedBox(height: 12),
+              TextField(controller: _gameName, autofocus: true, maxLength: 40, decoration: const InputDecoration(labelText: '游戏名称', hintText: '例如 原神', counterText: '')),
+              const SizedBox(height: 12),
+            ] else ...[
+              const Text('一个游戏可以有多个区服；每个区服可以有多个账号。重置时间默认继承上一级。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
+              const SizedBox(height: 12),
+              for (final s in servers) ...[
+                _EditableEntityRow(controller: c, kind: _EntityKind.server, game: editing, server: s),
+                for (final a in s.accounts) Padding(padding: const EdgeInsets.only(left: 18), child: _EditableEntityRow(controller: c, kind: _EntityKind.account, game: editing, server: s, account: a)),
+                Padding(
+                  padding: const EdgeInsets.only(left: 18, bottom: 8),
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final v = await promptText(context, title: '给「${s.name}」添加账号', hint: '账号名称，例如 小号 / 日服号', maxLength: 24);
+                      if (v == null || !context.mounted) return;
+                      c.addAccount(s, v);
+                    },
+                    icon: const Icon(Icons.person_add_alt_1_outlined, size: 16),
+                    label: const Text('添加账号'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+            ],
+            const Divider(height: 24),
+            const Text('新增区服和账号', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: TextField(controller: _serverName, maxLength: 24, decoration: const InputDecoration(labelText: '区服名称', hintText: '例如 国服 / 天空岛', counterText: ''))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: _accountName, maxLength: 24, decoration: const InputDecoration(labelText: '账号名称（可选）', hintText: '主账号', counterText: ''))),
+            ]),
+            const SizedBox(height: 6),
+            const Text('填好区服名后点「添加」。只加一个区服一个主账号也完全可以。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: const TextStyle(color: AppColors.red, fontSize: 13)),
+            ],
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('关闭')),
+        if (editing == null)
+          FilledButton(onPressed: _saveNewGame, child: const Text('添加游戏'))
+        else
+          FilledButton(onPressed: _addServerAndAccount, child: const Text('添加区服 / 账号')),
+      ],
+    );
+  }
+}
+
+enum _EntityKind { game, server, account }
+
+/// 编辑弹窗里的已有的名称项：改名、重置时间、删除。
+class _EditableEntityRow extends StatelessWidget {
+  final AppController controller;
+  final _EntityKind kind;
+  final GameRow game;
+  final ServerRow? server;
+  final AccountRow? account;
+  const _EditableEntityRow({required this.controller, required this.kind, required this.game, this.server, this.account});
+
+  String get _name => switch (kind) {
+        _EntityKind.game => game.name,
+        _EntityKind.server => server!.name,
+        _EntityKind.account => account!.name,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final IconData icon = switch (kind) { _EntityKind.game => Icons.sports_esports_outlined, _EntityKind.server => Icons.dns_outlined, _EntityKind.account => Icons.person_outline_rounded };
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
+      decoration: BoxDecoration(border: Border.all(color: AppColors.line), borderRadius: BorderRadius.circular(10), color: Colors.white.withValues(alpha: 0.55)),
+      child: Row(children: [
+        Icon(icon, size: 17, color: AppColors.muted),
+        const SizedBox(width: 8),
+        Expanded(child: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600))),
+        if (kind != _EntityKind.account)
+          IconButton(
+            tooltip: '重置时间',
+            visualDensity: VisualDensity.compact,
+            onPressed: () async {
+              final c = controller;
+              if (kind == _EntityKind.game) {
+                final r = await promptResetMinute(context, scopeLabel: '「${game.name}」', currentValue: game.ownResetMinute, inheritedMinute: c.globalResetMinute, inheritedFromLabel: '默认重置时间');
+                if (r != null) c.setGameReset(game, r.minute);
+              } else if (kind == _EntityKind.server) {
+                final s = server!;
+                final g = c.games.where((g) => g.id == game.id).firstOrNull ?? game;
+                final inherited = g.ownResetMinute ?? c.globalResetMinute;
+                final r = await promptResetMinute(context, scopeLabel: '「${s.name}」', currentValue: s.ownResetMinute, inheritedMinute: inherited, inheritedFromLabel: g.ownResetMinute != null ? '游戏「${g.name}」' : '默认重置时间');
+                if (r != null) c.setServerReset(s, r.minute);
+              }
+            },
+            icon: Icon(Icons.schedule_outlined, size: 17, color: (kind == _EntityKind.game ? game.ownResetMinute : server?.ownResetMinute) != null ? AppColors.green : AppColors.muted),
+          ),
+        IconButton(
+          tooltip: '改名',
+          visualDensity: VisualDensity.compact,
+          onPressed: () async {
+            final v = await promptText(context, title: '修改名称', hint: '名称', initialValue: _name, maxLength: 40);
+            if (v == null || !context.mounted) return;
+            if (kind == _EntityKind.account) c.renameAccount(account!, v);
+            if (kind == _EntityKind.server) c.renameServer(server!, v);
+            if (kind == _EntityKind.game) c.renameGame(game, v);
+          },
+          icon: const Icon(Icons.edit_outlined, size: 17),
+        ),
+        IconButton(
+          tooltip: '删除',
+          visualDensity: VisualDensity.compact,
+          onPressed: () async {
+            final extra = kind == _EntityKind.server ? '这个区服下的账号也会从清单移除，历史确认记录保留。' : (kind == _EntityKind.account ? '该账号会从每日清单移除，历史确认记录保留。' : '游戏会从每日清单移除，历史确认记录保留。');
+            final ok = await confirmDialog(context, title: '移除「$_name」？', message: extra, confirmLabel: '移除', destructive: true);
+            if (!ok || !context.mounted) return;
+            if (kind == _EntityKind.account) c.deleteAccount(account!);
+            if (kind == _EntityKind.server) c.deleteServer(server!);
+            if (kind == _EntityKind.game) c.deleteGame(game);
+          },
+          icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.muted),
+        ),
+      ]),
+    );
+  }
+}
