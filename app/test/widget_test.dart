@@ -18,7 +18,7 @@ void main() {
     await tester.pumpWidget(DailyGachaApp(controller: c));
     expect(find.text('今天要玩的，还没列上来'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(FilledButton, '添加第一款游戏'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '手动添加游戏'));
     await tester.pumpAndSettle();
     expect(find.text('添加游戏'), findsWidgets);
 
@@ -112,7 +112,7 @@ void main() {
     await tester.pumpWidget(DailyGachaApp(controller: c));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, '添加第一款游戏'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '手动添加游戏'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '游戏名称'), '原神');
     expect(find.widgetWithText(OutlinedButton, '每日 04:00 刷新'), findsOneWidget);

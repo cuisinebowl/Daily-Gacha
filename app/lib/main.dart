@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'app_controller.dart';
 import 'data/app_paths.dart';
 import 'data/local_store.dart';
+import 'platform/platform_services.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
 
@@ -15,7 +16,11 @@ Future<void> main() async {
     final dir = await resolveDataDirectory();
     final deviceId = loadOrCreateDeviceId(dir);
     final store = LocalStore.open(p.join(dir, 'daily_gacha.db'), deviceId: deviceId);
-    controller = AppController(store: store);
+    controller = AppController(
+      store: store,
+      platform: createPlatformServices(dataDir: dir),
+      dataDir: dir,
+    );
   } catch (e) {
     startupError = '$e';
   }

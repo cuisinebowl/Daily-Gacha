@@ -30,7 +30,7 @@ class LocalStore {
 
   void _migrate() {
     final v = db.select('PRAGMA user_version').first.columnAt(0) as int;
-    if (v >= 2) return;
+    if (v >= 3) return;
     db.execute('BEGIN');
     try {
       if (v < 1) {
@@ -128,6 +128,28 @@ class LocalStore {
         _migratePerGameReset();
         _setMeta('schema_version', '2');
         db.execute('PRAGMA user_version = 2');
+      }
+      if (v < 3) {
+        // v3（M2）：本机识别到的游戏与清单条目的绑定 + 图标引用。
+        // 一张 game_links 行代表「这台设备的某个程序/包属于哪款游戏」。
+        // 只在本机使用，不参与多设备合并；同步时由 game / icon_ref 等字段承载。
+        db.execute('''
+        CREATE TABLE IF NOT EXISTS game_links(
+          id TEXT PRIMARY KEY,
+          game_id TEXT NOT NULL REFERENCES games(id),
+          platform TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          link_key TEXT NOT NULL,
+          label TEXT NOT NULL,
+          dictionary_id TEXT,
+          icon_ref TEXT,
+          linked_at TEXT NOT NULL,
+          UNIQUE(platform, link_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_links_game ON game_links(game_id);
+        ''');
+        _setMeta('schema_version', '3');
+        db.execute('PRAGMA user_version = 3');
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -440,12 +462,118 @@ class LocalStore {
 
   // ---------- 启动记录（只追加的游戏级事实） ----------
 
-  void addLaunchFact(LaunchFact fact) {
+  /// 写一条启动事实。重复投递同一个 eventId 不会重复写入；返回是否真的新增了一行。
+  bool addLaunchFact(LaunchFact fact) {
     // 启动记录没有时钟，只追加；重复投递同一 eventId 只生效一次。
+    // 外键：(game_id → games.id)；游戏被物理删除时随之删除（M1 仅软删除，不会走到这里）。
     db.execute('INSERT OR IGNORE INTO launch_facts(event_id,game_id,source_device_id,started_at,collected_at,source) VALUES(?,?,?,?,?,?)',
         [fact.eventId, fact.gameId, fact.sourceDeviceId, fact.startedAt.toUtc().toIso8601String(),
          fact.collectedAt.toUtc().toIso8601String(), fact.source]);
+    return db.updatedRows > 0;
   }
+
+  // ---------- 本机识别绑定（M2，不进同步） ----------
+
+  /// 这台设备上所有仍然有效的游戏绑定（所属游戏未删除）。
+  List<GameLinkRow> gameLinks() {
+    final rows = db.select(
+        'SELECT l.* FROM game_links l JOIN games g ON g.id = l.game_id WHERE g.deleted_at IS NULL ORDER BY l.linked_at, l.id');
+    return rows.map(_linkFrom).toList();
+  }
+
+  GameLinkRow? linkFor(String platform, String key) {
+    final rows = db.select('SELECT * FROM game_links WHERE platform=? AND link_key=? LIMIT 1', [platform, key]);
+    if (rows.isEmpty) return null;
+    return _linkFrom(rows.first);
+  }
+
+  GameLinkRow _linkFrom(Row r) => GameLinkRow(
+        id: r['id'] as String,
+        gameId: r['game_id'] as String,
+        platform: r['platform'] as String,
+        kind: r['kind'] as String,
+        key: r['link_key'] as String,
+        label: r['label'] as String,
+        dictionaryId: r['dictionary_id'] as String?,
+        iconRef: r['icon_ref'] as String?,
+        linkedAt: r['linked_at'] as String,
+      );
+
+  /// 把一个刚打开的本机程序/已安装包纳入清单。
+  /// - 该 key 已属于某个未删除的游戏：幂等返回那个游戏，不重复建。
+  /// - 否则如果清单里已有一款同名游戏（例如之前手动添加过）：把绑定挂到它下面，不再建重复项。
+  /// - 否则新建游戏（自带一个「默认区服 / 主账号」），写绑定，并可写入字典标识与图标。
+  /// - [iconRef] 是应用数据目录下的相对路径（由调用方复制好），写进绑定的同时写进游戏字段日志；
+  ///   游戏已有图标时保留原图标，不覆盖。
+  /// 返回 `(gameId, created)`；`created` 表示这次是否新建了游戏。
+  ({String gameId, bool created}) linkGame({
+    required String name,
+    required String platform,
+    required String kind,
+    required String key,
+    required String label,
+    String? dictionaryId,
+    String? iconRef,
+    int resetMinute = defaultResetMinute,
+    bool withDefaultSetup = true,
+  }) {
+    final existing = linkFor(platform, key);
+    if (existing != null) {
+      final alive = db.select('SELECT 1 FROM games WHERE id=? AND deleted_at IS NULL', [existing.gameId]);
+      if (alive.isNotEmpty) return (gameId: existing.gameId, created: false);
+      // 绑定的游戏已被移除：解除旧绑定，再按当前清单重新挂靠。
+      db.execute('DELETE FROM game_links WHERE id=?', [existing.id]);
+    }
+    final clean = _requireName(name);
+    final sameName = db.select('SELECT id FROM games WHERE name=? AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1', [clean]);
+    final created = sameName.isEmpty;
+    final gid = created
+        ? addGame(clean, resetMinute: resetMinute, withDefaultSetup: withDefaultSetup)
+        : sameName.first['id'] as String;
+    _write((c) {
+      final now = clockNow().toIso8601String();
+      db.execute(
+          'INSERT INTO game_links(id,game_id,platform,kind,link_key,label,dictionary_id,icon_ref,linked_at) VALUES(?,?,?,?,?,?,?,?,?)',
+          [_uuidLike('l'), gid, platform, kind, key, label, dictionaryId, iconRef, now]);
+      if (dictionaryId != null) {
+        _addFieldOp(c, 'game', gid, 'dictionary_id', dictionaryId);
+      }
+      if (iconRef != null && iconRef.isNotEmpty && currentFieldValue('game', gid, 'icon_ref') == null) {
+        db.execute('UPDATE games SET icon_ref=? WHERE id=?', [iconRef, gid]);
+        _addFieldOp(c, 'game', gid, 'icon_ref', iconRef);
+      }
+    });
+    return (gameId: gid, created: created);
+  }
+
+  /// 给现有游戏手动绑定另一个本机程序/包（例如同一游戏既有启动器又有 exe）。
+  /// 已属于别的游戏的 key 不允许抢占（返回 false）；已属于本游戏的幂等返回 true。
+  bool attachLink({
+    required String gameId,
+    required String platform,
+    required String kind,
+    required String key,
+    required String label,
+    String? dictionaryId,
+  }) {
+    final existing = linkFor(platform, key);
+    if (existing != null) return existing.gameId == gameId;
+    final alive = db.select('SELECT 1 FROM games WHERE id=? AND deleted_at IS NULL', [gameId]);
+    if (alive.isEmpty) throw StateError('找不到游戏');
+    db.execute(
+        'INSERT INTO game_links(id,game_id,platform,kind,link_key,label,dictionary_id,linked_at) VALUES(?,?,?,?,?,?,?,?)',
+        [_uuidLike('l'), gameId, platform, kind, key, label, dictionaryId, clockNow().toIso8601String()]);
+    return true;
+  }
+
+  int launchCountForGame(String gameId) =>
+      db.select('SELECT COUNT(*) AS n FROM launch_facts WHERE game_id=?', [gameId]).single['n']! as int;
+
+  String? gameIconRef(String gameId) => currentFieldValue('game', gameId, 'icon_ref');
+
+  /// 某款游戏在今天这个窗口里是否有过启动（给列表/卡片用的便捷查询）。
+  bool gameLaunchedInWindow(String gameId, DateTime serviceDay, int resetMinute) =>
+      hasLaunchInWindow(gameId, serviceDay, resetMinute);
 
   /// 在某账号对应的那一个每日窗口内，游戏是否有启动事实。
   /// 只代表游戏启动过，不代表某个账号玩过，更不代表领过奖励。
@@ -511,6 +639,9 @@ class LocalStore {
     return r.isEmpty ? '' : r.first['value'] as String;
   }
 
+  /// 读一个设备级设置（不存在时返回空串）。
+  String setting(String key) => _setting(key);
+
   /// 记录一次已发生的设备级变更到设置表；不参与确认日志。
   void setSetting(String key, String value) => db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [key, value]);
 
@@ -560,4 +691,40 @@ class AccountRow {
   final String serverId;
   final String name;
   AccountRow({required this.id, required this.serverId, required this.name});
+}
+
+/// 本机识别绑定（M2）：哪个本机程序/包被用户纳入到了哪款游戏下。
+class GameLinkRow {
+  final String id;
+  final String gameId;
+  final String platform;
+  final String kind;
+  final String key;
+  final String label;
+  final String? dictionaryId;
+  final String? iconRef;
+  final String linkedAt;
+  const GameLinkRow({
+    required this.id,
+    required this.gameId,
+    required this.platform,
+    required this.kind,
+    required this.key,
+    required this.label,
+    this.dictionaryId,
+    this.iconRef,
+    required this.linkedAt,
+  });
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'game_id': gameId,
+        'platform': platform,
+        'kind': kind,
+        'link_key': key,
+        'label': label,
+        'dictionary_id': dictionaryId,
+        'icon_ref': iconRef,
+        'linked_at': linkedAt,
+      };
 }

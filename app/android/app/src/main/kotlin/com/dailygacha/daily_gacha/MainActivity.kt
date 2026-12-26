@@ -1,22 +1,202 @@
 package com.dailygacha.daily_gacha
 
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.provider.Settings
+import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import kotlin.concurrent.thread
 
 /**
- * Android 端只需要知道「应用私有目录在哪」。
- * 用极小的原生通道返回 filesDir，这样第一版无需引入 Flutter 插件。
+ * Android 端原生通道（不引入额外 Flutter 插件）：
+ *  - daily_gacha/storage  ：应用私有目录
+ *  - daily_gacha/platform ：已安装应用与图标、使用情况访问授权、启动事件
+ *
+ * 只读查询：不申请任何危险权限，不修改任何应用或系统设置。
+ * 「使用情况访问」必须由用户在系统设置里亲手开启；我们只能检查并跳转。
  */
 class MainActivity : FlutterActivity() {
+    private val storageChannel = "daily_gacha/storage"
+    private val platformChannel = "daily_gacha/platform"
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "daily_gacha/storage")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, storageChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "filesDir" -> result.success(filesDir.absolutePath)
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scanInstalledApps" -> {
+                        // PackageManager 查询可能稍慢：放到后台线程，结果回主线程。
+                        thread(name = "dg-scan-apps") {
+                            try {
+                                val apps = scanInstalledApps()
+                                runOnUiThread { result.success(apps) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SCAN_FAILED", e.message ?: e.javaClass.simpleName, null) }
+                            }
+                        }
+                    }
+                    "hasUsageAccess" -> result.success(hasUsageAccess())
+                    "openUsageAccessSettings" -> {
+                        openUsageAccessSettings()
+                        result.success(null)
+                    }
+                    "usageEvents" -> {
+                        try {
+                            val since = call.argument<Number>("sinceMillis")?.toLong() ?: 0L
+                            val until = call.argument<Number>("untilMillis")?.toLong() ?: System.currentTimeMillis()
+                            result.success(usageEvents(since, until))
+                        } catch (e: SecurityException) {
+                            result.success(emptyList<Map<String, Any>>())
+                        } catch (e: Exception) {
+                            result.error("USAGE_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** 有启动入口（桌面可见）的应用：返回包名、显示名、图标 PNG 的 base64。 */
+    private fun scanInstalledApps(): List<Map<String, Any>> {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val activities = pm.queryIntentActivities(intent, 0)
+        val seen = HashSet<String>()
+        val out = ArrayList<Map<String, Any>>(activities.size)
+        for (ri in activities) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            if (pkg == packageName) continue // 不把自己列成游戏
+            if (!seen.add(pkg)) continue
+            val label = try {
+                ri.loadLabel(pm).toString()
+            } catch (e: Exception) {
+                pkg
+            }
+            val entry = HashMap<String, Any>()
+            entry["packageName"] = pkg
+            entry["label"] = label
+            // 系统给这个应用的分类：游戏（CATEGORY_GAME）。二游通常会被标成游戏；
+            // Dart 侧还会用内置字典按名字再认一遍，避免漏掉没被标成游戏的二游。
+            val ai = ri.activityInfo?.applicationInfo
+            val isGame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ai?.category == ApplicationInfo.CATEGORY_GAME
+            } else {
+                @Suppress("DEPRECATION")
+                ((ai?.flags ?: 0) and ApplicationInfo.FLAG_IS_GAME) != 0
+            }
+            entry["isGame"] = isGame
+            try {
+                val icon = ri.loadIcon(pm)
+                val png = drawableToPng(icon, 96)
+                if (png != null) entry["iconPngBase64"] = png
+            } catch (_: Exception) {
+            }
+            out.add(entry)
+        }
+        out.sortBy { (it["label"] as? String ?: "").lowercase() }
+        return out
+    }
+
+    private fun drawableToPng(drawable: Drawable, size: Int): String? {
+        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            val src = drawable.bitmap
+            val scaled = Bitmap.createScaledBitmap(src, size, size, true)
+            if (scaled != src) src.recycle()
+            scaled
+        } else {
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            bmp
+        }
+        val bos = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, bos)
+        bitmap.recycle()
+        return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    private fun hasUsageAccess(): Boolean {
+        return try {
+            val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** 打开系统「使用情况访问」列表，让用户自己找到本应用并开启。 */
+    private fun openUsageAccessSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val intent = Intent(Settings.ACTION_SETTINGS)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * 指定时间范围内切换到前台的启动事件。
+     * - API 29+ 用 ACTIVITY_RESUMED / MOVE_TO_FOREGROUND；更老版本只有 MOVE_TO_FOREGROUND。
+     * - 同一应用连续的界面切换（每次打开页面都会上报）合并为一次启动：
+     *   只有「前台应用发生变化」才产生一条事件，避免在游戏内点一次按钮就算成多次启动。
+     * - 排除本应用与桌面/系统界面（包名不像是游戏启动的情况由调用方只关心绑定的包）。
+     */
+    private fun usageEvents(since: Long, until: Long): List<Map<String, Any>> {
+        val usm = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
+        val events = usm.queryEvents(since, until) ?: return emptyList()
+        val ev = UsageEvents.Event()
+        val out = ArrayList<Map<String, Any>>()
+        var lastForeground: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            val type = ev.eventType
+            val isForeground = type == UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && type == UsageEvents.Event.ACTIVITY_RESUMED)
+            if (!isForeground) continue
+            val pkg = ev.packageName ?: continue
+            if (pkg == packageName) continue
+            if (pkg == lastForeground) continue
+            lastForeground = pkg
+            val m = HashMap<String, Any>()
+            m["packageName"] = pkg
+            m["timestampMillis"] = ev.timeStamp
+            out.add(m)
+        }
+        return out
     }
 }

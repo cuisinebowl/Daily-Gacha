@@ -35,6 +35,8 @@ dependencies:
   # SQLite 通过 sqlite3 的 native asset 构建钩子接入（含 SQLite 本体）。
   sqlite3: ^3.9.4
   path: ^1.9.1
+  # Windows 进程快照（Win32）直接通过 dart:ffi 调用系统 DLL，不引入 Flutter 插件。
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:
