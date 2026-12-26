@@ -1,6 +1,6 @@
 # 二游每日提醒器 — 决策记录
 
-> 状态：需求访谈已完成，尚未开始实现或选定技术栈。
+> 状态：需求访谈已完成；技术栈已选方案 A（Flutter）；2026-12-26 获用户确认，开始 M0–M1。
 > 规则：每条决定记录「结论 + 理由」；尚未确定的问题列在末尾。
 > 更新：2026-12-26，记录到第七轮回答（Q17）。
 
@@ -109,7 +109,7 @@
 
 ## 待确认的问题
 
-- 技术栈与实现方案：需要结合用户写过的语言与可接受的维护成本做一轮对比，尚未选定。
+- 技术栈与实现方案：已选定，见下方「技术选型（已确认）」。
 - 实机验证项：手机型号 / Android 版本上「使用情况访问」能否稳定记录启动、「允许通知」与厂商省电策略的影响；使用前需要用户亲自授权。尚未验证，不能许诺对所有机型可靠。
 - 自动识别依赖游戏清单的来源与维护方式（Windows 安装目录、启动器清单、Android 包名），无法保证覆盖全部游戏，手动添加必须保留。
 - 可调默认值：未单独设置时统一默认重置时间（建议 04:00）、默认提醒时间与重复频率，均不阻塞需求定稿。
@@ -119,3 +119,36 @@
 1. 以本文件作为第一版的需求基线，先做技术选型和一小份实现顺序。
 2. 第一版按此拆分先后实现：数据模型与每日计算（纯规则和测试）→ Windows / Android 各自的游戏识别、启动记录和手动确认 → 同步与冲突处理 → 通知设置 → 真机实测。
 3. B（私有组网）在核心流程完成后单独试通，不进入「必须可用」的验收条件。
+
+## 技术选型（已确认）
+
+### 用户确认（2026-12-26）
+- **结论**：用户确认「按方案 A 开始 M0–M1」，并说明没有程序开发基础。
+- **要求**：之后每个版本、每一次改动都存档，能用 Git 或 DSH 插件方便撤销。采用本地 Git 提交 + 标签，另保留 DSH 配置快照。
+- **理由**：用户授权按推荐栈开始前两个里程碑，不需要用户自己会开发或运行命令。
+
+### 方案 A（选定）：Flutter + Dart 共用界面，平台层只有薄适配
+- **技术栈**：Flutter stable（调研时 3.50.4）与 Dart、SQLite + drift；flutter_local_notifications 做平台提醒；tray_manager、window_manager、launch_at_startup 处理 Windows 托盘/窗口/自启；Android 用 Kotlin 调 PackageManager、UsageStatsManager；Windows 用 Win32 查进程；Dart 内实现同步协议。
+- **为什么适合**：Windows 与 Android 都是稳定支持目标；界面、每日规则、数据库、同步共用一份 Dart 代码，平台特有能力占比小。Windows 通知插件的 ScheduledToastNotification 路线已有社区维护的正式版实现。
+- **开发难度 / 维护成本**：中等。需要 Flutter、Android SDK/Android Studio、JDK 17+、Visual Studio 的 C++ 桌面开发工作负载。通知插件版本间存在破坏性变更，需锁定依赖并做实机验证。
+- **目标地区能否顺利使用**：本地离线可用，不依赖云服务或 Google 服务；自用侧载可行。同步仍受校园网/流量互通限制。
+- **自己管理**：无服务器、无云密钥；设备上的配对密钥和证书；Android 特殊权限、通知和自启由用户开启；小型游戏识别表。
+- **主要风险**：厂商省电策略；QUERY_ALL_PACKAGES 的商店政策（自用侧载不受影响）；Windows 完全退出托盘后漏记启动；桌面通知插件仍需真机实测。
+
+### 备选方案 B：Kotlin Multiplatform + Compose Multiplatform
+- **结论**：不选。Android 与 Windows/JVM 桌面均为官方稳定目标，托盘 API 官方提供，但 Windows 后台提醒、进程和图标等外围能力要自行补更多原生代码；用户没有 Kotlin 先验优势。
+- **调研事实**：CMP 1.13.0；Android/JVM 桌面 stable；jpackage 自带运行时生成 MSI/EXE；Windows/Linux 只能本机打包。
+
+### 决策依据与来源（调研日 2026-12-26）
+- Flutter 平台支持：https://docs.flutter.dev/reference/supported-platforms
+- Flutter Windows 环境：https://docs.flutter.dev/platform-integration/windows/setup
+- Windows 定时通知：https://learn.microsoft.com/en-us/windows/apps/design/shell/tiles-and-notifications/scheduled-toast
+- Android UsageStatsManager：https://developer.android.com/reference/android/app/usage/UsageStatsManager
+- CMP 平台：https://kotlinlang.org/docs/multiplatform/supported-platforms.html
+- CMP 托盘：https://kotlinlang.org/docs/multiplatform/compose-desktop-tray.html
+
+### M0–M1 的边界（选型时向用户展示）
+- **M0**：环境、真机风险样机（Android 使用情况访问/通知/互通在真实手机验证；本次先完成可执行的 Windows 环境与样机）。
+- **M1**：每日规则、SQLite 操作日志、离线手动清单闭环；先完成可在电脑独立运行的实现，再进入 M2 识别与启动记录、M3 同步、M4 通知、M5 双端打包。
+- **默认值**：全局重置 04:00；提醒首日默认 21:00（功能默认关闭）；这些默认值可改。
+- **同步规则定稿方向**：确认/撤回、补记以操作日志的混合逻辑时钟最后写入胜出，平局按设备 ID；启动记录只做并集；删除用墓碑并优先；实体字段逐字段 LWW。详见 docs/m1-delivery.md。
