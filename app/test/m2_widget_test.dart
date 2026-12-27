@@ -311,7 +311,7 @@ void main() {
     expect(store.launchCountForGame(r.gameId), 3);
   });
 
-  testWidgets('发现对话框：认不出的程序手动选择后也能纳入；也可以转去手动输入游戏名', (tester) async {
+  testWidgets('发现对话框：手动选择的程序也能纳入；添加游戏要回主页面右上角「添加游戏」', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final tmp = Directory.systemTemp.createTempSync('daily_gacha_m2_manual_');
@@ -362,8 +362,15 @@ void main() {
     expect(store.gameIconRef(game.id), isNull);
     expect(find.text('已在清单'), findsOneWidget);
 
-    // 手动输入游戏名：关掉发现对话框，接回原来的手动添加对话框。
-    await tester.tap(find.text('手动输入游戏名'));
+    // 发现对话框里没有添加游戏的入口，而是指引回主页面点右上角的「添加游戏」。
+    expect(find.text('手动输入游戏名'), findsNothing);
+    expect(find.textContaining('请回到主页面，点右上角的「添加游戏」'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '完成'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请回到主页面，点右上角的'), findsNothing, reason: '点「完成」后发现对话框已关闭');
+
+    // 主页面右上角的「添加游戏」才是手动添加入口。
+    await tester.tap(find.widgetWithText(FilledButton, '添加游戏'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, '游戏名称'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '游戏名称'), '绝区零');

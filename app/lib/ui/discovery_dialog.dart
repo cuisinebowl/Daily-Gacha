@@ -10,8 +10,8 @@ import 'theme.dart';
 /// 「发现本机游戏」对话框。
 ///
 /// 流程：打开即扫描 → 列出候选 → 每款由用户点「纳入清单」才算加入；
-/// 认不出时可以手动选择程序或目录来识别。关闭时返回 `true` 表示用户想改为手动输入名称
-/// （由打开对话框的一方去调用手动添加对话框）。不会自动把任何游戏写进清单。
+/// 认不出时可以手动选择程序或目录来识别。这里不提供添加游戏的入口：要手动添加时，
+/// 按对话框里的指引回主页面点右上角的「添加游戏」。不会自动把任何游戏写进清单。
 class DiscoveryDialog extends StatefulWidget {
   final AppController controller;
   const DiscoveryDialog({super.key, required this.controller});
@@ -57,7 +57,7 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
       final cand = await c.inspectManualPath(path);
       if (!mounted) return;
       if (cand == null) {
-        setState(() => _pickError = '没能从「$path」里认出可运行的游戏程序。请改选游戏主程序（.exe），或直接手动输入游戏名。');
+        setState(() => _pickError = '没能从「$path」里认出可运行的游戏程序。请改选游戏主程序（.exe）；也可以回主页面点右上角的「添加游戏」手动添加。');
       } else {
         setState(() {
           _manual.removeWhere((x) => x.key == cand.key);
@@ -65,7 +65,7 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _pickError = '选择或识别时出了点问题，请再试一次，或直接手动输入游戏名。');
+      if (mounted) setState(() => _pickError = '选择或识别时出了点问题，请再试一次；也可以回主页面点右上角的「添加游戏」手动添加。');
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -109,6 +109,8 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
                         : '扫描本机已安装的游戏（注册表卸载项、Steam 库和常见安装目录）。是否加入由你决定：只有点「纳入清单」的游戏才会出现在今日清单。',
                     style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.6),
                   ),
+                  const SizedBox(height: 8),
+                  _manualAddGuide(),
                   const SizedBox(height: 12),
                   _trackingCard(),
                   const SizedBox(height: 12),
@@ -145,8 +147,8 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
                         padding: const EdgeInsets.only(top: 4, bottom: 6),
                         child: Text(
                           c.platform.isAndroid
-                              ? '没有找到本机已安装的游戏。可以回到清单手动输入游戏名；只要应用在系统里被标记为游戏，下次扫描会再列出来。'
-                              : '没有识别到本机已安装的常见二游。下面可以手动选择程序或目录来识别；认不出也没关系，直接手动输入游戏名即可。',
+                              ? '没有找到本机已安装的游戏。只要应用在系统里被标记为游戏，下次扫描会再列出来；急着添加的话，回主页面点右上角的「添加游戏」。'
+                              : '没有识别到本机已安装的常见二游。下面可以手动选择程序或目录来识别；认不出也没关系，回主页面点右上角的「添加游戏」手动添加即可。',
                           style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.65),
                         ),
                       ),
@@ -195,11 +197,31 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('手动输入游戏名')),
-            FilledButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('完成')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('完成')),
           ],
         );
       },
+    );
+  }
+
+  /// 提醒用户：这里只负责发现与纳入；要手动添加游戏，回主页面点右上角的「添加游戏」。
+  Widget _manualAddGuide() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.line)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.info_outline_rounded, size: 17, color: AppColors.green)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            c.platform.isAndroid
+                ? '要手动添加游戏？请回到主页面，点右上角的「+」（添加游戏）：可以输入游戏名称，或从本机全部已安装应用里选择。'
+                : '要手动添加游戏？请回到主页面，点右上角的「添加游戏」：可以手动输入名称，也可以指定程序或目录来识别。',
+            style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -213,7 +235,7 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
     } else if (c.platform.isAndroid) {
       explain = '开启后从系统「使用情况访问」读取游戏切到前台的时间，只保存在本机。还没授权时会跳到系统页面，由你亲手打开。';
     } else {
-          explain = '开启后每 ${c.platform.isWindows ? 5 : 20} 秒查看一次已纳入的游戏是否在运行，只保存在本机。它只说明「今天启动过」，不会替你确认领完。';
+      explain = '开启后每 ${c.platform.isWindows ? 5 : 20} 秒查看一次已纳入的游戏是否在运行，只保存在本机。它只说明「今天启动过」，不会替你确认领完。';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),

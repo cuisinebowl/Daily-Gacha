@@ -66,40 +66,72 @@ void main() {
     expect(find.text('今日已领完'), findsOneWidget);
   });
 
-  testWidgets('补记昨日会保留昨天的未完成记录，且可以撤回补记', (tester) async {
+  testWidgets('今日页的补记入口只跳转到日历；在日历里补记昨日后保留原记录，返回今日页可撤回', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final store = LocalStore.open(':memory:', deviceId: 'win-device');
+    // 先让账号在 24 日就存在，这样 25 日对它来说是一个「有遗漏」的过去日子。
+    var now = DateTime(2026, 12, 24, 21, 0);
+    final store = LocalStore.open(':memory:', deviceId: 'win-device', now: () => now);
     addTearDown(store.close);
-    final now = DateTime(2026, 12, 26, 21, 0);
     final c = AppController(store: store, now: () => now);
     addTearDown(c.dispose);
     c.addGame('原神');
-    await tester.pumpWidget(DailyGachaApp(controller: c));
-    await tester.pumpAndSettle();
-
-    // 昨天没有确认过 → 卡片有补记入口。
-    expect(find.textContaining('昨天没来得及确认？补记'), findsOneWidget);
-    await tester.tap(find.textContaining('昨天没来得及确认？补记'));
-    await tester.pumpAndSettle();
-    expect(find.text('给昨天补记'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '确认补记'));
-    await tester.pumpAndSettle();
-
     final game = c.games.single;
     final server = game.servers.single;
     final account = server.accounts.single;
+    now = DateTime(2026, 12, 26, 21, 0);
+    await tester.pumpWidget(DailyGachaApp(controller: c));
+    await tester.pumpAndSettle();
+
+    // 昨天没有确认过 → 卡片有补记说明；点一下去日历，由用户自己选哪一天。
+    const goCalendar = '哪天领完忘了记？点击跳转日历界面补记';
+    expect(find.text(goCalendar), findsOneWidget);
+
+    // 「没领完 / 补记」的说明弹窗：不再直接给昨天补记，而是带去日历界面。
+    await tester.tap(find.widgetWithText(TextButton, '没领完 / 补记'));
+    await tester.pumpAndSettle();
+    expect(find.text('给昨天补记'), findsNothing);
+    expect(find.text('去日历界面补记'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '去日历界面补记'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026 年 12 月'), findsOneWidget);
+    expect(store.makeupWinner(account.id, '2026-12-25'), isNull, reason: '跳到日历只是导航，不会替用户补记');
+    expect(c.viewFor(game, account).done, isFalse);
+
+    // 回到今日页，再点卡片上的补记说明进入日历。
+    await tester.tap(find.text('今日清单'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026 年 12 月'), findsNothing);
+    await tester.tap(find.text(goCalendar));
+    await tester.pumpAndSettle();
+    expect(find.text('2026 年 12 月'), findsOneWidget);
+
+    // 在日历里点回 25 日，由用户亲手补记。
+    await tester.ensureVisible(find.byKey(const ValueKey('cal-day-2026-12-25')));
+    await tester.tap(find.byKey(const ValueKey('cal-day-2026-12-25')));
+    await tester.pumpAndSettle();
+    expect(find.text('补记已领完'), findsOneWidget);
+    await tester.ensureVisible(find.text('补记已领完'));
+    await tester.tap(find.text('补记已领完'));
+    await tester.pumpAndSettle();
+
     expect(store.makeupWinner(account.id, '2026-12-25')?.makeup, isTrue);
-    expect(find.text('昨日已补记'), findsOneWidget);
+    expect(c.calendarSummaryFor('2026-12-25').allDone, isTrue, reason: '补记后这一天算全部完成');
     // 原来的未完成/未确认记录仍在：没有产生一条 completed 的 confirm。
     final rows = store.db.select('SELECT completed FROM confirm_ops WHERE account_id=? AND service_day=?', [account.id, '2026-12-25']);
     expect(rows, isEmpty);
     // 今天仍未确认。
     expect(c.viewFor(game, account).done, isFalse);
 
+    // 回到今日页：显示「昨日已补记」，并保留撤回入口。
+    await tester.tap(find.text('今日清单'));
+    await tester.pumpAndSettle();
+    expect(find.text('昨日已补记'), findsOneWidget);
+    expect(find.text(goCalendar), findsOneWidget);
     await tester.tap(find.text('撤回补记'));
     await tester.pumpAndSettle();
     expect(find.text('昨日已撤回补记'), findsOneWidget);
+    expect(store.makeupWinner(account.id, '2026-12-25')?.makeup, isFalse);
   });
 
   testWidgets('添加游戏时就能设置这款游戏的刷新时间', (tester) async {

@@ -118,10 +118,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 打开「发现本机游戏」；若用户在里面选择改为手动输入，就接上原来的手动添加对话框。
+  /// 打开「发现本机游戏」。这里只做发现和纳入；要手动添加游戏，按对话框里的指引
+  /// 回主页面点右上角的「添加游戏」。
   Future<void> _openDiscoveryDialog() async {
-    final wantManual = await showDialog<bool>(context: context, builder: (_) => DiscoveryDialog(controller: c));
-    if (wantManual == true && mounted) await _addGameDialog();
+    await showDialog<void>(context: context, builder: (_) => DiscoveryDialog(controller: c));
+  }
+
+  /// 切到日历页：今日页上的补记入口只负责把用户带到这里，由用户自己挑哪一天补记。
+  void _showCalendar() {
+    if (mounted) setState(() => _section = 2);
   }
 
   void _openGameEditor(GameRow game) {
@@ -164,7 +169,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ? (selected == null
                               ? _EmptyState(onDiscover: _openDiscoveryDialog, onManual: _addGameDialog)
                               : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog, onDiscover: _openDiscoveryDialog))
-                          : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog)),
+                          : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
                 ),
               ]);
             }
@@ -183,7 +188,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         onEdit: selected == null ? null : () => _openGameEditor(selected),
                         onDelete: selected == null ? null : () => _deleteSelected(selected),
                       )
-                    : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog)),
+                    : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
               ),
             ]);
           }),
@@ -776,7 +781,13 @@ class _AccountCard extends StatelessWidget {
           if (!done) ...[
             const SizedBox(width: 6),
             TextButton(
-              onPressed: () => showDialog<void>(context: context, builder: (_) => _HowToDialog(controller: c, game: game, server: server, account: account)),
+              onPressed: () {
+                final home = context.findAncestorStateOfType<_HomePageState>();
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => _HowToDialog(controller: c, game: game, server: server, account: account, onOpenCalendar: home?._showCalendar),
+                );
+              },
               child: const Text('没领完 / 补记'),
             ),
           ],
@@ -792,7 +803,7 @@ class _AccountCard extends StatelessWidget {
   }
 }
 
-/// 卡片底部：昨日补记的可发现入口 + 按生效规则算出的小字。
+/// 卡片底部：已补记时可撤回；补记入口只负责跳到日历页，由用户自己选哪一天补记。
 class _Footline extends StatelessWidget {
   final AppController controller;
   final GameRow game;
@@ -820,29 +831,30 @@ class _Footline extends StatelessWidget {
         ])
       else if (v.yesterdaysMakeup != null)
         const Pill(text: '昨日已撤回补记', foreground: AppColors.muted, background: AppColors.bg)
-      else if (!yesterdayDone)
-        InkWell(
-          onTap: () => showDialog<void>(context: context, builder: (_) => _MakeupDialog(controller: c, game: game, server: server, account: account)),
-          borderRadius: BorderRadius.circular(6),
-          child: const Padding(
-            padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-            child: Text('昨天没来得及确认？补记', style: TextStyle(fontSize: 12.5, color: AppColors.green, fontWeight: FontWeight.w600)),
-          ),
-        )
-      else
+      else if (yesterdayDone)
         const Text('昨天已完成', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      InkWell(
+        onTap: () => context.findAncestorStateOfType<_HomePageState>()?._showCalendar(),
+        borderRadius: BorderRadius.circular(6),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Text('哪天领完忘了记？点击跳转日历界面补记', style: TextStyle(fontSize: 12.5, color: AppColors.green, fontWeight: FontWeight.w600)),
+        ),
+      ),
     ]);
   }
 }
 
-/// 解释三种情况：没玩、玩了没领完、昨天忘了确认（补记）。
-/// 这三种都不写「已完成」；只有点「每日奖励已领完」才会写确认。
+/// 解释三种情况：没玩、玩了没领完、之前哪天忘了记。
+/// 前两种都不写「已完成」；只有点「每日奖励已领完」才会写确认。
+/// 忘了记哪天的，走「去日历界面补记」，由用户自己在日历里挑日期补记。
 class _HowToDialog extends StatelessWidget {
   final AppController controller;
   final GameRow game;
   final ServerRow server;
   final AccountRow account;
-  const _HowToDialog({required this.controller, required this.game, required this.server, required this.account});
+  final VoidCallback? onOpenCalendar;
+  const _HowToDialog({required this.controller, required this.game, required this.server, required this.account, this.onOpenCalendar});
 
   @override
   Widget build(BuildContext context) {
@@ -859,8 +871,7 @@ class _HowToDialog extends StatelessWidget {
           const Divider(height: 20),
           const _OptionRow(icon: Icons.radio_button_unchecked_rounded, title: '今天没玩，或玩了但每日奖励没领完', text: '什么都不用点，保持「尚未确认」就是真实的未完成状态。'),
           const Divider(height: 20),
-          const _OptionRow(icon: Icons.history_rounded, title: '今天已经领完，但昨天忘了确认', text: '点下面的按钮给昨天补记。昨天的「未完成」记录会原样保留，同时记为已补记。'),
-          if (today != c.dayKeyFor(game)) const SizedBox(height: 8),
+          const _OptionRow(icon: Icons.history_rounded, title: '之前有哪天领完忘了记', text: '点下面的按钮去日历界面，点回忘记的那一天，再点「补记已领完」。那天的原记录会原样保留，补记以后也能撤回。'),
           const SizedBox(height: 10),
           const Text('第一版不自动判断有没有领奖：游戏启动过只说明打开过，不能代表某个账号领完奖励。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
         ]),
@@ -870,10 +881,10 @@ class _HowToDialog extends StatelessWidget {
         FilledButton.icon(
           onPressed: () {
             Navigator.of(context).pop();
-            c.makeUp(game, server, account);
+            onOpenCalendar?.call();
           },
           icon: const Icon(Icons.history_rounded, size: 17),
-          label: const Text('给昨天补记'),
+          label: const Text('去日历界面补记'),
         ),
       ],
     );
@@ -899,53 +910,6 @@ class _OptionRow extends StatelessWidget {
         ]),
       ),
     ]);
-  }
-}
-
-/// 补记昨天的二次确认：写清会记录哪一天、原记录保留。
-class _MakeupDialog extends StatelessWidget {
-  final AppController controller;
-  final GameRow game;
-  final ServerRow server;
-  final AccountRow account;
-  const _MakeupDialog({required this.controller, required this.game, required this.server, required this.account});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final today = c.serviceDayFor(game);
-    final y = dayKey(DateTime(today.year, today.month, today.day - 1));
-    final yDone = c.store.confirmWinner(account.id, y)?.completed == true;
-    return AlertDialog(
-      title: const Text('给昨天补记'),
-      content: SizedBox(
-        width: 420,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('账号：${account.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          Text('将给 ${formatShortDay(y)}（$y）补记「每日奖励已领完」。', style: const TextStyle(fontSize: 14, height: 1.6)),
-          const SizedBox(height: 8),
-          Text(
-            yDone ? '这一天此前已经确认过，不需要再补记。' : '昨天原本的记录（未完成 / 未确认）会原样保留；补记是一条单独的记录，可以撤回。不会改动今天的状态。',
-            style: const TextStyle(fontSize: 13, color: AppColors.muted, height: 1.6),
-          ),
-          const SizedBox(height: 12),
-          const Text('只支持补记上一个已结束的每日窗口；更早的日期不在第一版范围内。', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-        FilledButton(
-          onPressed: yDone
-              ? null
-              : () {
-                  Navigator.of(context).pop();
-                  c.makeUp(game, server, account);
-                },
-          child: const Text('确认补记'),
-        ),
-      ],
-    );
   }
 }
 
