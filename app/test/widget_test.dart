@@ -189,10 +189,10 @@ void main() {
     expect(find.text('每日 06:30 刷新'), findsNWidgets(2));
 
     // 编辑弹窗里也有这款游戏自己的刷新时间，改完弹窗内容跟着刷新。
-    await tester.tap(find.widgetWithText(OutlinedButton, '编辑区服 / 账号'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '编辑游戏'));
     await tester.pumpAndSettle();
-    expect(find.text('「原神」的区服与账号'), findsOneWidget);
-    expect(find.text('游戏「原神」'), findsOneWidget);
+    expect(find.text('编辑「原神」'), findsOneWidget);
+    expect(tester.widget<TextField>(find.widgetWithText(TextField, '游戏名称')).controller!.text, '原神');
     await tester.tap(find.widgetWithText(OutlinedButton, '每日 06:30 刷新').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('21:00'));
@@ -200,7 +200,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
     expect(gameOf(gidA).resetMinute, 1260);
-    expect(find.text('游戏「原神」'), findsOneWidget);
+    expect(find.text('编辑「原神」'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '每日 21:00 刷新'), findsWidgets);
     await tester.tap(find.widgetWithText(TextButton, '关闭'));
     await tester.pumpAndSettle();

@@ -17,12 +17,12 @@ class AboutDialog extends StatelessWidget {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('当前版本 · M2 自动识别与启动记录（修订：日历、游戏级启动提示、截图识别、路径识别）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
+            const Text('当前版本 · M2-2 自动识别与启动记录（含 M2-1：日历、游戏级启动提示；M2-2：路径识别、手动定位留档、自定义名称与图标）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
             const SizedBox(height: 8),
             const Text('这是一个单机自用工具：手动或自动发现游戏，添加区服与账号，每天亲手确认一次「每日奖励已领完」。不需要登录，不联网。', style: TextStyle(fontSize: 13.5, height: 1.65)),
             const SizedBox(height: 14),
-            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。日历页按月查看每天：全部完成涂绿、有遗漏涂红，补记后也算全部完成；点任意一天可以查看并补记。'),
-            const _AboutItem(icon: Icons.travel_explore_rounded, text: '已具备（Windows）：扫描注册表卸载项、Steam 库与常见安装目录，自动发现常见二游；添加游戏时可以粘贴或选择程序/目录路径来精准识别名称和图标并绑定启动记录。Android：自动列出系统标为游戏的应用，也可以从全部已安装应用里选，或上传截图离线识别游戏名并裁出图标。所有候选都由你点「纳入清单」才加入。'),
+            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。日历页按月查看每天：全部完成涂绿、有遗漏涂红，补记后也算全部完成；点任意一天可以查看并补记。在「编辑游戏」里可以自定义游戏名和图标。'),
+            const _AboutItem(icon: Icons.travel_explore_rounded, text: '已具备（Windows）：扫描注册表卸载项、Steam 库与常见安装目录，自动发现常见二游；添加游戏时可以粘贴路径，或用「浏览程序…」选 .exe、「浏览目录…」选目录来精准识别名称、图标和启动记录。Android：自动列出系统标为游戏的应用；添加游戏时也可以从本机全部已安装应用里选（带上应用名和图标）。手动定位过或选过的游戏会留在「发现本机游戏」里。所有候选都由你点「纳入清单」才加入。'),
             const _AboutItem(icon: Icons.monitor_heart_outlined, text: '已具备（默认关闭、仅本机）：Windows 每 5 秒查看已纳入的游戏是否在运行；Android 用系统「使用情况访问」读取游戏切到前台的时间。启动提示挂在游戏名旁（「今天启动过」），不是账号状态，也永远不会替你确认领完，不读游戏存档。'),
             const _AboutItem(icon: Icons.schedule_outlined, text: '尚未具备：系统通知/托盘、应用关闭后的后台提醒与启动记录。启动记录只在本应用打开时采集。'),
             const _AboutItem(icon: Icons.sync_disabled_rounded, text: '尚未具备：多设备同步（计划用导出文件 + Tailscale 手动交换，最后写入胜出、补记保留原记录；目前还没有导出/导入）。'),
@@ -238,7 +238,7 @@ class SettingsPage extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           c.platform.isAndroid
-              ? '发现方式：系统里已安装、被标记为游戏的应用；「添加游戏」里还可以从全部已安装应用里选，或上传截图离线识别游戏名和图标。启动记录只读取已纳入游戏的「切到前台」事件；只在本应用打开时整理。'
+              ? '发现方式：系统里已安装、被标记为游戏的应用；「添加游戏」里还可以从全部已安装应用里选，手动选过的应用会留在发现列表里。启动记录只读取已纳入游戏的「切到前台」事件；只在本应用打开时整理。'
               : '发现方式：注册表卸载项、Steam 库与常见安装目录；也可以在「添加游戏」里粘贴路径或手动选择程序、目录来精准识别。启动记录只对比已纳入的游戏程序全路径；只在本应用打开时查看。',
           style: const TextStyle(fontSize: 12, color: AppColors.muted, height: 1.6),
         ),

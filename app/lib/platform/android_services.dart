@@ -8,7 +8,7 @@ import 'platform_services.dart';
 /// - 已安装应用（PackageManager）：返回桌面可见、有启动入口的应用及其图标（PNG base64）。
 /// - 使用情况访问（UsageStatsManager）：只用于判断「今天有没有启动过」，
 ///   需要用户在系统设置里为它开启「使用情况访问」权限。
-/// - 截图识别：系统图片选择器 + 端侧 ML Kit 文字识别（不联网、不上传图片）。
+/// - 图片选择：给游戏换自定义图标时用系统图片选择器。
 class AndroidPlatformServices implements PlatformServices {
   const AndroidPlatformServices();
 
@@ -152,42 +152,6 @@ class AndroidPlatformServices implements PlatformServices {
       return path;
     } on PlatformException catch (e) {
       throw StateError('打开图片选择器失败：${e.message ?? e.code}');
-    } on MissingPluginException {
-      return null;
-    }
-  }
-
-  @override
-  Future<OcrResult?> recognizeText(String imagePath) async {
-    try {
-      final raw = await _channel.invokeMethod<dynamic>('recognizeText', {'path': imagePath});
-      if (raw is! Map) return null;
-      final w = raw['imageWidth'];
-      final h = raw['imageHeight'];
-      final lines = <OcrTextLine>[];
-      final rawLines = raw['lines'];
-      if (rawLines is List) {
-        for (final item in rawLines) {
-          if (item is! Map) continue;
-          final text = (item['text'] ?? '').toString().trim();
-          if (text.isEmpty) continue;
-          double d(Object? v) => v is num ? v.toDouble() : 0;
-          lines.add(OcrTextLine(
-            text: text,
-            left: d(item['left']),
-            top: d(item['top']),
-            right: d(item['right']),
-            bottom: d(item['bottom']),
-          ));
-        }
-      }
-      return OcrResult(
-        lines: lines,
-        imageWidth: w is num ? w.toInt() : 0,
-        imageHeight: h is num ? h.toInt() : 0,
-      );
-    } on PlatformException catch (e) {
-      throw StateError('文字识别没成功：${e.message ?? e.code}');
     } on MissingPluginException {
       return null;
     }

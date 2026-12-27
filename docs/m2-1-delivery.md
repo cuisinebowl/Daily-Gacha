@@ -1,9 +1,10 @@
-# M3 修订交付：游戏级「今天启动过」、日历、Android 识别补齐与截图识别、Windows 路径添加
+# M2-1 修订交付：游戏级「今天启动过」、日历、Android 识别补齐与截图识别、Windows 路径添加
 
 > 交付时间：2026-12-27 上午（Asia/Shanghai）
-> 范围：用户在真机试用 M2 后提出的修改（原话要点见 `docs/decisions-daily-gacha.md`「需求修订 M3」）
-> 命名说明：本批是 M2 之后的**用户修订**，为方便存档沿用「M3」称呼，并**不是**原计划里的「M3 多设备同步」；同步尚未开始。
-> 对应基线：`docs/decisions-daily-gacha.md`（含「需求修订 M3」）
+> 范围：用户在真机试用 M2 后提出的修改（原话要点见 `docs/decisions-daily-gacha.md`「需求修订 M2-1」）
+> 命名说明：本批是 M2 之后的**第一批用户修订**。用户随后明确：修订版本用「M2-1」「M2-2」这样的编号，不再用「M3」称呼，免得和原计划里的「M3 多设备同步」混淆；同步尚未开始。
+> 对应基线：`docs/decisions-daily-gacha.md`（含「需求修订 M2-1」）
+> 后续修订：同日 M2-2 按用户要求**移除了 Android 截图识别与图标裁剪**（相关代码、ML Kit 依赖与对应测试已删），并在 Windows 上补上选 `.exe` 的选择器、手动定位留档、自定义游戏名与图标。当前状态以 `docs/m2-2-delivery.md` 为准；本文件保留 M2-1 当时的交付记录，仅把 M3 称呼更正为 M2-1 并更新存档信息。
 > 存档：见文末「存档与回滚」
 
 ## 1. 这一版解决什么
@@ -109,7 +110,7 @@
 | 检查 | 结果 |
 | --- | --- |
 | `flutter analyze --no-pub` | `No issues found!`（7.8s） |
-| `flutter test --no-pub` | **50 个测试全过**：core_test 19、widget_test 5、m2_data_test 13、m2_widget_test 3、m2_windows_live_test 1、m3_test 9 |
+| `flutter test --no-pub` | **50 个测试全过**：core_test 19、widget_test 5、m2_data_test 13、m2_widget_test 3、m2_windows_live_test 1、m3_test 9（M2-2 后该文件更名 `m2_1_test.dart`，删去 4 个截图/裁剪测试后剩 5 个；另新增 `m2_2_test.dart` 4 个，全库仍是 50 个） |
 | `flutter build windows --release --no-pub` | 成功（44.0s）；`data/app.so` 6,128,600 字节，SHA-256 `5C53B7B25F9923B28E19EA8B6AA848137DE18B4FCF8CEC8A2DA8390D4B1DB43B`；`daily_gacha.exe` 90,624 字节，SHA-256 `AC3183A25132895DAFDDE3E2E513E751A1DB5E323DB599A6F162E939BE436561`（exe 壳未变，Dart 代码在 app.so 里） |
 | `flutter build apk --release --no-pub` | 第一次 Kotlin 编译失败：`registerForActivityResult` 在 FlutterActivity 上不可用；改用 `startActivityForResult` + `onActivityResult` 后成功（约 64.3s） |
 | APK 产物 | `app-release.apk` 87,229,799 字节（约 83.2 MiB），SHA-256 `098E74B418BA2FE286A6B265D019A0ED2F665613CC0E02960C82D7FB06D09B46`；含 `lib/arm64-v8a`、`armeabi-v7a`、`x86_64` 的 `libapp.so`；含 `libmlkit_google_ocr_pipeline.so` 及 `assets/…` 下 `Hani_ctc_cpu.binarypb`、`tflite_langid.tflite`、中文/拉丁 OCR 的 taser 配置等模型（共 321 个 zip 条目） |
@@ -117,7 +118,7 @@
 | 真实 Release 冒烟 | 把真实数据目录复制到临时 `APPDATA`（不碰真库）后启动新 exe：进程存活 9 秒、窗口标题 `daily_gacha`、`user_version = 3`、`integrity_check = ok`、表含 `game_links`、`schema_version = 3`；关窗后退出码 0，WAL 归零，原有各表行数与启动前相同（本批没有新增迁移，冒烟确认未改旧数据） |
 | 未做 | **没有在 Android 真机或模拟器上安装运行**；使用情况访问授权流程、全部应用列表、图片选择、ML Kit 实际识别效果和裁剪准确度、云游戏截图识别、新 APK 在手机上的启动都未真机验证。Windows 新界面没有人工截图目检（CUA 仍拿不到访问授权），由 widget 测试覆盖 |
 
-### 5.1 m3_test.dart 覆盖了什么（9 个）
+### 5.1 m2_1_test.dart 覆盖了什么（M2-1 时 9 个；M2-2 后 5 个）
 
 - 纯逻辑：
   - 「云游戏桌面名归到同一款游戏；严格名称匹配不误伤工具名」——云·蓝色星原 / 云鸣潮 等名称归并，工具类名称不被当成游戏。
@@ -132,6 +133,8 @@
   - 「图标裁剪：真实 PNG 解码尺寸并裁出方形 PNG」。
 - `m2_widget_test.dart` 随之调整：启动提示断言改为「今天启动过」出现在游戏名旁且不按账号重复、「今天有启动 · 尚未确认」不再出现，确认领完后启动提示仍在；假平台实现新增了 `listInstalledApps / pickImage / recognizeText` 和 `usageLaunches` 的包名过滤。
 
+M2-2 按用户要求移除截图识别后，`m2_1_test.dart` 保留 5 个测试：云游戏名称归并、日历逻辑、日历页、Android 全部应用选择、Windows 路径识别与绑定；与 OCR 宽松匹配、OCR 文字行、截图识别流程、图标裁剪有关的 4 个测试已删，`m2_widget_test.dart` 的假平台也去掉了 `recognizeText`/`pickImage`。
+
 ## 6. 边界与已知限制
 
 - **原 M3 多设备同步、M4 通知/托盘/开机自启、M5 正式发布都还没做**；本批是在 M2 上按真机反馈加的修订。
@@ -140,20 +143,21 @@
 - 「今天启动过」依赖用户自己打开设置里的跟踪开关：Windows 只在应用打开时约每 5 秒看一次进程；Android 还需系统「使用情况访问」授权，只在应用前台运行或回到前台时补采；应用完全退出或系统杀后台期间的启动不会记。它永远是游戏级提示，不代表任何账号玩过或领过。
 - 日历颜色按**当前**的游戏、区服、账号和日志现算；删掉的账号/游戏不计入，因此历史某天的颜色可能因之后的删除而变化。新账号只从创建当天起计入。日历里的补记目前只为「已领完」设计（没有「玩了没领完」的补记）。
 - Windows 路径识别复用 M2 的词典 / 目录名 / 程序描述识别；词典没有收录且程序描述无明显名称时，只会按文件名/目录名给一个待改的名称，认不出就照常手动添加，不绑定启动记录。Windows 上截图识别与全部应用选择是 Android 专属。
-- APK 是包含三种 ABI 的通用 release 包（约 83 MiB，主要来自 ML Kit 中文模型），不是分 ABI 的精简包；Android 上只做了 release 构建，没有在手机上安装过这个新包。
+- APK 是包含三种 ABI 的通用 release 包（M2-1 时约 83 MiB，主要来自 ML Kit 中文模型；M2-2 移除 ML Kit 后为 52.5 MiB 左右的同 ABI 通用包，见 `docs/m2-2-delivery.md`），不是分 ABI 的精简包；Android 上只做了 release 构建，没有在手机上安装过这个新包。
+- **M2-2 已删除截图识别**（`screenshot_dialog.dart`、`screenshot_match.dart`、`icon_crop.dart`、ML Kit 依赖、OCR/选图/裁剪相关原生方法与测试），本文件 1–4 节中关于截图识别与图标裁剪的描述只是 M2-1 当时交付内容的记录；「全部应用选择」保留。
 
 ## 7. 存档与回滚
 
-- 实现提交：`c1f20ab`（`feat(app): M3 修订 — 游戏级启动提示、日历、Android 识别补齐与截图识别、Windows 路径添加`，2026-12-27）；标签 `v1.3-m3-calendar`。
+- 实现提交：`bd19cb4`（`feat(app): M2-1 修订 — 游戏级启动提示、日历、Android 识别补齐与截图识别、Windows 路径添加`，2026-12-27；原提交信息里的 M3 称呼已更正，代码树与更名前一致）；标签 `v1.3-m2-1-calendar`。
 - 上一个可回退版本：标签 `v1.2-m2-discovery`（实现提交 `e28f664`）。
-- DSH 手动快照：`20261227-102416-6534`（标签 `daily-gacha`、`v1.3-m3-calendar`，2026-12-27 10:24 创建）。
+- DSH 手动快照：`20261227-102416-6534`（标签 `daily-gacha`、`v1.3-m2-1-calendar`，2026-12-27 10:24 创建；原标签里的 M3 称呼已更正为 M2-1）。
 - 回滚建议：`git checkout v1.2-m2-discovery` 重新构建即可；本批**没有改数据库 schema**，回到 v1.2 仍能打开同一个库（新记到过去日期的补记在旧版里不会显示，但数据仍在）。真正的原生恢复以 DSH 快照为准。
 - 真实数据在 `%APPDATA%\DailyGacha\`；本次冒烟用的是临时副本，没有动真库。
-- 安装包：桌面 `DailyGacha-M3-release.apk`（87,229,799 字节，SHA-256 `098E74B418BA2FE286A6B265D019A0ED2F665613CC0E02960C82D7FB06D09B46`），与 `app/build/app/outputs/flutter-apk/app-release.apk` 相同；Windows 可执行文件在 `app/build/windows/x64/runner/Release/`。
+- 安装包（M2-1 时）：桌面 `DailyGacha-M2-1-release.apk`（87,229,799 字节，SHA-256 `098E74B418BA2FE286A6B265D019A0ED2F665613CC0E02960C82D7FB06D09B46`，已由用户从 M3 改名为 M2-1 旧包；与 M2-1 构建时的 `app/build/app/outputs/flutter-apk/app-release.apk` 相同，该路径现在是 M2-2 的构建产物）；Windows 可执行文件在 `app/build/windows/x64/runner/Release/`。当前最新 Android 包见 `docs/m2-2-delivery.md`。
 
 ## 8. 下一里程碑
 
 1. 原计划的 **M3 多设备同步**（设计已在 `docs/decisions-daily-gacha.md` 方案 A 里：变更集 + 字段级 LWW + 确认/补记 OR-Set + 删除墓碑 + 手动文件交换优先）。新的「任意过去日期补记」同样按追加式操作日志走，不另设可覆盖状态。
 2. **M4 通知 / 托盘 / 后台 / 自启**（Windows 托盘与开机自启、Android 通知与后台采集约束）。
-3. **M5 双端正式打包与发布**（Android 签名、图标、分 ABI 包；Windows 安装包；把截图 OCR 真机验一遍）。
+3. **M5 双端正式打包与发布**（Android 签名、图标、分 ABI 包；Windows 安装包）。
 4. 继续按真机反馈补词典并验证云游戏归并；视需要在设置页显示当前已绑定包名/图标等诊断。

@@ -267,14 +267,21 @@ class WindowsPlatformServices implements PlatformServices {
   }
 
   @override
-  Future<String?> pickProgram() => _pickPath(program: true);
+  Future<String?> pickProgram() => _pickPath('program');
 
   @override
-  Future<String?> pickDirectory() => _pickPath(program: false);
+  Future<String?> pickDirectory() => _pickPath('directory');
 
-  Future<String?> _pickPath({required bool program}) async {
-    final script = r'''
-Add-Type -AssemblyName System.Windows.Forms
+  /// 选一张本地图片（用作游戏图标）。和程序/目录选择一样走系统对话框。
+  @override
+  Future<String?> pickImage() => _pickPath('image');
+
+  Future<String?> _pickPath(String mode) async {
+    // 注意：以前这里把模式写死在脚本里的 `$program` 变量上，但调用时从未给它赋值，
+    // PowerShell 里未定义变量为 $null，导致「浏览程序」也走了选文件夹的分支。
+    // 现在由 Dart 显式把 `$mode` 注入脚本开头。
+    final script = "\$mode = '$mode'\n" r'''
+    Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 try {
   $form = New-Object System.Windows.Forms.Form
@@ -284,11 +291,18 @@ try {
   $form.ShowInTaskbar = $false
   $form.Show()
   $form.Activate()
-  if ($program) {
+  if ($mode -eq 'program' -or $mode -eq 'image') {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = '选择游戏主程序（.exe）'
-    $dlg.Filter = '程序 (*.exe)|*.exe'
+    if ($mode -eq 'program') {
+      $dlg.Title = '选择游戏主程序（.exe）'
+      $dlg.Filter = '程序 (*.exe)|*.exe'
+    } else {
+      $dlg.Title = '选择游戏图标图片'
+      $dlg.Filter = '图片 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|所有文件 (*.*)|*.*'
+    }
     $dlg.Multiselect = $false
+    $dlg.CheckFileExists = $true
+    $dlg.CheckPathExists = $true
   } else {
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = '选择游戏安装目录'
@@ -296,7 +310,7 @@ try {
   }
   $res = $dlg.ShowDialog($form)
   if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
-    if ($program) { [Console]::Out.WriteLine('PICKED:' + $dlg.FileName) } else { [Console]::Out.WriteLine('PICKED:' + $dlg.SelectedPath) }
+    if ($mode -eq 'directory') { [Console]::Out.WriteLine('PICKED:' + $dlg.SelectedPath) } else { [Console]::Out.WriteLine('PICKED:' + $dlg.FileName) }
   }
   $form.Close()
 } catch {
@@ -336,13 +350,9 @@ try {
     List<String>? packages,
   }) async =>
       const [];
-  // 应用清单选择、截图 OCR 是 Android 的能力；Windows 用「指定程序/目录路径」。
+  // 应用清单选择是 Android 的能力；Windows 用「指定程序/目录路径」。图片选择两边都用系统文件选择器。
   @override
   Future<List<InstalledApp>> listInstalledApps() async => const [];
-  @override
-  Future<String?> pickImage() async => null;
-  @override
-  Future<OcrResult?> recognizeText(String imagePath) async => null;
 
   // ------------------------------------------------------------------ 系统清单
 

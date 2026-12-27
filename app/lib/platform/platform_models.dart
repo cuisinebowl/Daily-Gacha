@@ -129,31 +129,3 @@ class InstalledApp {
     this.iconPng,
   });
 }
-
-/// OCR 识别出的一行文字及其在截图里的位置（像素坐标，原点左上）。
-class OcrTextLine {
-  final String text;
-  final double left;
-  final double top;
-  final double right;
-  final double bottom;
-
-  const OcrTextLine({
-    required this.text,
-    required this.left,
-    required this.top,
-    required this.right,
-    required this.bottom,
-  });
-}
-
-/// 一次截图文字识别的结果（离线 ML Kit，中文 + 拉丁字母）。
-class OcrResult {
-  final List<OcrTextLine> lines;
-  final int imageWidth;
-  final int imageHeight;
-
-  const OcrResult({required this.lines, required this.imageWidth, required this.imageHeight});
-
-  static const OcrResult empty = OcrResult(lines: [], imageWidth: 0, imageHeight: 0);
-}

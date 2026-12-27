@@ -15,7 +15,6 @@ import 'dialogs.dart';
 import 'discovery_dialog.dart';
 import 'game_bits.dart';
 import 'installed_apps_dialog.dart';
-import 'screenshot_dialog.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 
@@ -593,7 +592,7 @@ class _SelectedGameCard extends StatelessWidget {
         ]),
         const SizedBox(height: 12),
         Row(children: [
-          OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('编辑区服 / 账号')),
+          OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('编辑游戏')),
           if (onDelete != null) ...[
             const SizedBox(width: 6),
             IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.muted)),
@@ -964,6 +963,7 @@ class _GameSetupDialog extends StatefulWidget {
 class _GameSetupDialogState extends State<_GameSetupDialog> {
   late final String? _gameId = widget.gameId;
   final _gameName = TextEditingController();
+  final _editName = TextEditingController();
   final _serverName = TextEditingController();
   final _accountName = TextEditingController(text: '主账号');
   final _pathController = TextEditingController();
@@ -977,8 +977,9 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   InstalledApp? _app; // Android 从已安装应用里选的应用
   Uint8List? _iconBytes; // 图标预览
   String? _iconSource; // 预览图标的来源说明
-  String? _previewIconRef; // 已经存盘的图标（从截图裁出来时）
-  bool _pickingImage = false;
+  bool _editIconBusy = false;
+  String? _editMsg; // 编辑已有游戏时的提示（改名 / 换图标）
+  bool _editError = false;
 
   ButtonStyle get _smallOutlined => OutlinedButton.styleFrom(
         minimumSize: const Size(0, 36),
@@ -990,6 +991,8 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   @override
   void initState() {
     super.initState();
+    final current = widget.controller.games.where((g) => g.id == _gameId).firstOrNull;
+    if (current != null) _editName.text = current.name;
     // 改名、改刷新时间、加减区服后，弹窗里的内容也跟着刷新，不再显示旧值。
     widget.controller.addListener(_onControllerChanged);
   }
@@ -1002,6 +1005,7 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
     _gameName.dispose();
+    _editName.dispose();
     _serverName.dispose();
     _accountName.dispose();
     _pathController.dispose();
@@ -1047,7 +1051,6 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
       } else {
         _candidate = r;
         _app = null;
-        _previewIconRef = null;
         _gameName.text = r.name;
         _pathHint = '${r.recognized ? '已识别为「${r.name}」' : '已从程序信息读到名称「${r.name}」'}：${r.detail}';
         _setIconPreview('图标来自这个程序', bytes);
@@ -1082,7 +1085,6 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     setState(() {
       _app = app;
       _candidate = null;
-      _previewIconRef = null;
       _pathHint = null;
       _pathController.clear();
       _gameName.text = matchDictionaryByName(app.label)?.name ?? app.label;
@@ -1091,36 +1093,92 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     });
   }
 
-  /// Android：从截图识别游戏名和图标。
-  Future<void> _pickFromScreenshot() async {
-    if (_pickingImage) return;
-    setState(() {
-      _pickingImage = true;
-      _error = null;
-    });
-    try {
-      final result = await showDialog<ScreenshotPickResult>(context: context, builder: (_) => ScreenshotMatchDialog(controller: widget.controller));
-      if (result == null || !mounted) return;
-      String? rel;
-      if (result.iconPng != null) {
-        final stamp = DateTime.now().microsecondsSinceEpoch;
-        rel = widget.controller.storeIconBytes('screenshot:$stamp:${result.name}', result.iconPng!);
-      }
+  /// 编辑已有游戏：保存新名字。只改游戏名，不动区服、账号和确认历史。
+  void _saveEditName() {
+    final gid = _gameId;
+    if (gid == null) return;
+    final latest = widget.controller.games.where((g) => g.id == gid).firstOrNull;
+    if (latest == null) return;
+    final name = _editName.text.trim();
+    if (name.isEmpty) {
       setState(() {
-        _gameName.text = result.name;
-        _app = null;
-        _candidate = null;
-        _pathController.clear();
-        _pathHint = null;
-        _previewIconRef = rel;
-        _iconBytes = result.iconPng;
-        _iconSource = result.iconPng == null ? null : '图标来自截图';
+        _editMsg = '游戏名称不能为空';
+        _editError = true;
+      });
+      return;
+    }
+    if (name == latest.name) {
+      setState(() {
+        _editMsg = '名称没有变化';
+        _editError = false;
+      });
+      return;
+    }
+    try {
+      widget.controller.renameGame(latest, name);
+      if (!mounted) return;
+      setState(() {
+        _editMsg = '已把游戏名称改为「$name」';
+        _editError = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '截图识别失败：$e');
-    } finally {
-      if (mounted) setState(() => _pickingImage = false);
+      if (mounted) {
+        setState(() {
+          _editMsg = '改名失败：$e';
+          _editError = true;
+        });
+      }
     }
+  }
+
+  /// 编辑已有游戏：从本地选一张图片作为新图标（PNG / JPG 都行，会缩到 256 宽存下来）。
+  Future<void> _changeGameIcon() async {
+    if (_editIconBusy) return;
+    final gid = _gameId;
+    if (gid == null) return;
+    setState(() {
+      _editIconBusy = true;
+      _editMsg = null;
+      _editError = false;
+    });
+    try {
+      final path = await widget.controller.pickImage();
+      if (!mounted) return;
+      if (path == null) {
+        setState(() {
+          _editIconBusy = false;
+          _editMsg = '没有选到图片';
+          _editError = false;
+        });
+        return;
+      }
+      final err = await widget.controller.setGameIconFromFile(gid, path);
+      if (!mounted) return;
+      setState(() {
+        _editIconBusy = false;
+        _editMsg = err ?? '已更换游戏图标';
+        _editError = err != null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _editIconBusy = false;
+          _editMsg = '没能打开图片选择器，请再试一次';
+          _editError = true;
+        });
+      }
+    }
+  }
+
+  /// 编辑已有游戏：丢掉自定义图标，回到绑定记录里的自动识别图标（没有就用默认图标）。
+  void _restoreAutoIcon() {
+    final gid = _gameId;
+    if (gid == null) return;
+    widget.controller.restoreAutoGameIcon(gid);
+    setState(() {
+      _editMsg = '已恢复自动识别的图标（没有可用的绑定图标时显示默认图标）';
+      _editError = false;
+    });
   }
 
   Future<void> _saveNewGame() async {
@@ -1140,7 +1198,6 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
         accountName: an.isEmpty ? '主账号' : an,
         candidate: _candidate,
         app: _app,
-        iconRef: _previewIconRef,
       );
       widget.onCreated?.call(r.gameId);
       if (mounted) Navigator.of(context).pop();
@@ -1154,14 +1211,6 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     final windows = c.platform.isWindows;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (android) ...[
-        OutlinedButton.icon(
-          onPressed: _pickingImage ? null : _pickFromScreenshot,
-          icon: const Icon(Icons.image_search_rounded, size: 18),
-          label: Text(_pickingImage ? '正在识别截图…' : '从截图识别游戏（名称 + 图标）'),
-        ),
-        const SizedBox(height: 6),
-        const Text('上传一张游戏截图：离线读出游戏名，并从截图里裁一个方形图标。云游戏、字典里没收录的游戏都能用。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
-        const SizedBox(height: 10),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
@@ -1171,7 +1220,7 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
           ),
         ),
         const SizedBox(height: 5),
-        const Text('有些游戏在系统里不算「游戏」。这里列出全部已安装应用，按名字搜一下就能选它。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+        const Text('想添加云游戏、或者系统没把它标成「游戏」的应用？这里列出本机全部已安装应用，按名字搜一下就能选它，并带上它的名字和图标。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
       ],
       if (windows) ...[
         const Text('用本机程序精准识别（可选）', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
@@ -1244,7 +1293,7 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     final editing = _game;
     final servers = editing?.servers ?? const <ServerRow>[];
     return AlertDialog(
-      title: Text(editing == null ? '添加游戏' : '「${editing.name}」的区服与账号'),
+      title: Text(editing == null ? '添加游戏' : '编辑「${editing.name}」'),
       content: SizedBox(
         width: 470,
         child: SingleChildScrollView(
@@ -1276,27 +1325,61 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
               ],
               const SizedBox(height: 12),
             ] else ...[
-              const Text('一个游戏可以有多个区服；每个区服可以有多个账号。每日刷新时间属于每款游戏自己，点上面游戏一行右侧的时钟就能改；同一游戏的所有区服共用这个时间。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                GameAvatar(controller: c, game: editing, size: 56),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _editName,
+                          maxLength: 40,
+                          decoration: const InputDecoration(labelText: '游戏名称', counterText: ''),
+                          onSubmitted: (_) => _saveEditName(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      OutlinedButton(onPressed: _saveEditName, style: _smallOutlined, child: const Text('保存名称')),
+                    ]),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      OutlinedButton.icon(
+                        onPressed: _editIconBusy ? null : _changeGameIcon,
+                        icon: const Icon(Icons.image_outlined, size: 17),
+                        label: Text(_editIconBusy ? '处理中…' : '更换图标…'),
+                        style: _smallOutlined,
+                      ),
+                      TextButton.icon(
+                        onPressed: _editIconBusy ? null : _restoreAutoIcon,
+                        icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                        label: const Text('恢复自动图标'),
+                      ),
+                    ]),
+                    if (_editMsg != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(_editMsg!, style: TextStyle(fontSize: 12, color: _editError ? AppColors.red : AppColors.muted, height: 1.45)),
+                      ),
+                  ]),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Expanded(child: Text('每日刷新时间（同一游戏的所有区服共用）', style: TextStyle(fontSize: 12.5, color: AppColors.muted))),
+                _ResetTimeButton(
+                  minute: editing.resetMinute,
+                  tooltip: '修改「${editing.name}」的每日刷新时间',
+                  onPressed: () async {
+                    final latest = _game;
+                    if (latest == null) return;
+                    await _editGameReset(context, c, latest);
+                  },
+                ),
+              ]),
+              const SizedBox(height: 8),
+              const Text('改名和换图标只改游戏本身，不会动到确认历史。一个游戏可以有多个区服，每个区服可以有多个账号；每日刷新时间也是每款游戏自己的，点上面的时钟就能改。', style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55)),
               const SizedBox(height: 10),
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-                decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(10)),
-                child: Row(children: [
-                  const Icon(Icons.sports_esports_outlined, size: 17, color: AppColors.green),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text('游戏「${editing.name}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))),
-                  _ResetTimeButton(
-                    minute: editing.resetMinute,
-                    tooltip: '修改「${editing.name}」的每日刷新时间',
-                    onPressed: () async {
-                      final latest = _game;
-                      if (latest == null) return;
-                      await _editGameReset(context, c, latest);
-                    },
-                  ),
-                ]),
-              ),
               for (final s in servers) ...[
                 _EditableEntityRow(controller: c, kind: _EntityKind.server, server: s),
                 for (final a in s.accounts) Padding(padding: const EdgeInsets.only(left: 18), child: _EditableEntityRow(controller: c, kind: _EntityKind.account, account: a)),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
@@ -132,7 +133,7 @@ class AppController extends ChangeNotifier {
     discoveryError = null;
     notifyListeners();
     try {
-      lastScan = await platform.scanInstalled();
+      lastScan = _withSavedLinks(await platform.scanInstalled());
     } catch (e) {
       lastScan = null;
       discoveryError = e is StateError ? e.message.toString() : '$e';
@@ -140,6 +141,44 @@ class AppController extends ChangeNotifier {
       _scanning = false;
       notifyListeners();
     }
+  }
+
+  /// 本机扫描之外，把用户已经绑定过的程序 / 应用也带回候选列表：
+  /// 通过「添加游戏 → 手动指定路径」或「选择本机已安装的应用」纳入清单的游戏，
+  /// 下次打开「发现本机游戏」时仍然看得到（来源标为「手动定位」/「已选应用」，显示「已在清单」）。
+  DiscoveryScan _withSavedLinks(DiscoveryScan scan) {
+    final candidates = [...scan.candidates];
+    final coveredGames = <String>{};
+    final seenKeys = <String>{};
+    for (final c in candidates) {
+      final gid = candidateGameId(c);
+      if (gid != null) coveredGames.add(gid);
+      seenKeys.add('${c.platform}|${c.key}');
+      for (final extra in c.extraKeys) {
+        seenKeys.add('${c.platform}|$extra');
+      }
+    }
+    for (final link in store.gameLinks()) {
+      if (coveredGames.contains(link.gameId)) continue;
+      final name = _gameNameById(link.gameId);
+      if (name == null || name.isEmpty) continue;
+      if (seenKeys.contains('${link.platform}|${link.key}')) continue;
+      seenKeys.add('${link.platform}|${link.key}');
+      coveredGames.add(link.gameId);
+      candidates.add(DiscoveryCandidate(
+        id: '${link.platform}:${link.kind}:${link.key}',
+        platform: link.platform,
+        kind: link.kind,
+        key: link.key,
+        name: name,
+        source: link.platform == 'windows' ? '手动定位' : '已选应用',
+        detail: link.label,
+        dictionaryId: link.dictionaryId,
+        recognized: (link.dictionaryId ?? '').isNotEmpty,
+        iconPng: null,
+      ));
+    }
+    return DiscoveryScan(candidates: candidates, sourcesChecked: scan.sourcesChecked, warnings: scan.warnings);
   }
 
   /// 候选是否已经挂到清单里。返回所属游戏 id；未纳入或游戏已移除时返回 null。
@@ -312,17 +351,14 @@ class AppController extends ChangeNotifier {
   Future<String?> pickProgram() => platform.pickProgram();
   Future<String?> pickDirectory() => platform.pickDirectory();
 
-  /// Android：调系统图片选择器，返回应用缓存里的图片路径；取消或失败返回 null。
-  Future<String?> pickScreenshot() async {
+  /// 选一张本地图片（用作游戏图标）；取消或失败返回 null。
+  Future<String?> pickImage() async {
     try {
       return await platform.pickImage();
     } catch (_) {
       return null;
     }
   }
-
-  /// Android：离线 OCR 识别截图里的文字；失败抛出带人话的 StateError。
-  Future<OcrResult?> recognizeScreenshot(String imagePath) => platform.recognizeText(imagePath);
 
   /// Android：读取本机全部带桌面入口的应用（用于「从已安装应用里选」）。
   Future<List<InstalledApp>> listInstalledApps() => platform.listInstalledApps();
@@ -377,6 +413,47 @@ class AppController extends ChangeNotifier {
     if (dir == null || rel == null || rel.isEmpty) return null;
     final f = File('$dir/$rel');
     return f.existsSync() ? f.path : null;
+  }
+
+  /// 用用户选的一张图片替换游戏图标；成功返回 null，失败返回能直接显示的原因。
+  Future<String?> setGameIconFromFile(String gameId, String sourcePath) async {
+    try {
+      final f = File(sourcePath);
+      if (!f.existsSync()) return '找不到这张图片，请重新选择';
+      final bytes = f.readAsBytesSync();
+      if (bytes.isEmpty) return '这张图片是空的，请换一张';
+      if (bytes.length > 3 * 1024 * 1024) return '图片太大了（请选 3MB 以内的 PNG / JPG）';
+      // 真解码一次（缩到 256 宽，避免大图占内存）：不是图片就明确报错，不写坏图标文件。
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 256);
+      try {
+        final frame = await codec.getNextFrame();
+        frame.image.dispose();
+      } finally {
+        codec.dispose();
+      }
+      final rel = storeIconBytes('custom:$gameId:${DateTime.now().microsecondsSinceEpoch}', bytes);
+      if (rel == null) return '没能把图片保存到应用目录';
+      store.setGameIcon(gameId, rel);
+      lastMessage = null;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      return '读不出这张图片，换一张 PNG / JPG 试试';
+    }
+  }
+
+  /// 恢复自动识别的图标（该游戏绑定记录里保存的原始图标）；没有就回到默认图标。
+  void restoreAutoGameIcon(String gameId) {
+    String ref = '';
+    for (final l in store.gameLinks()) {
+      if (l.gameId == gameId && (l.iconRef ?? '').isNotEmpty) {
+        ref = l.iconRef!;
+        break;
+      }
+    }
+    store.setGameIcon(gameId, ref);
+    lastMessage = null;
+    notifyListeners();
   }
 
   // ---------- M2：启动记录 ----------

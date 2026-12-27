@@ -39,7 +39,6 @@ class _FakePlatform implements PlatformServices {
   int usageCalls = 0;
   List<InstalledApp> installedApps = const [];
   String? pickedImage;
-  OcrResult ocrResult = OcrResult.empty;
 
   @override
   bool get supportsDiscovery => isWindows || isAndroid;
@@ -94,9 +93,6 @@ class _FakePlatform implements PlatformServices {
 
   @override
   Future<String?> pickImage() async => pickedImage;
-
-  @override
-  Future<OcrResult> recognizeText(String imagePath) async => ocrResult;
 }
 
 void main() {

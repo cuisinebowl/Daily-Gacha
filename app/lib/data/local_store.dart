@@ -309,6 +309,8 @@ class LocalStore {
       db.execute('UPDATE ${kind}s SET name=? WHERE id=?', [value, entityId]);
     } else if (field == 'reset_minute') {
       db.execute('UPDATE ${kind}s SET reset_minute=? WHERE id=?', [value.isEmpty ? null : int.tryParse(value), entityId]);
+    } else if (field == 'icon_ref' && kind == 'game') {
+      db.execute('UPDATE games SET icon_ref=? WHERE id=?', [value, entityId]);
     }
   }
 
@@ -583,6 +585,9 @@ class LocalStore {
       return true;
     });
   }
+
+  /// 设置（或清空）游戏图标引用；空字符串表示回到默认图标。走 field_set_ops，后续同步可带走。
+  void setGameIcon(String gameId, String iconRef) => _setField('game', gameId, 'icon_ref', iconRef.trim());
 
   /// 某款游戏在今天这个窗口里是否有过启动（给列表/卡片用的便捷查询）。
   bool gameLaunchedInWindow(String gameId, DateTime serviceDay, int resetMinute) =>

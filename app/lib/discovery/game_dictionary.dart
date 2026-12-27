@@ -165,48 +165,6 @@ GameDictionaryEntry? matchDictionaryByName(String raw) {
   return best;
 }
 
-/// 英文别名的前后边界：只把英文字母当「单词的一部分」。
-/// 数字不算——不然「Wuthering Waves 4.X」去掉空格后会因为后面跟着版本号而匹配不上。
-bool _isAsciiWordChar(int c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-
-bool _containsAliasLoose(String haystack, String needle) {
-  if (needle.isEmpty) return false;
-  final asciiWord = RegExp(r'^[a-z0-9 ]+$').hasMatch(needle);
-  if (!asciiWord) return haystack.contains(needle);
-  if (needle.length < 4) return false;
-  var from = 0;
-  while (true) {
-    final i = haystack.indexOf(needle, from);
-    if (i < 0) return false;
-    final beforeOk = i == 0 || !_isAsciiWordChar(haystack.codeUnitAt(i - 1));
-    final end = i + needle.length;
-    final afterOk = end >= haystack.length || !_isAsciiWordChar(haystack.codeUnitAt(end));
-    if (beforeOk && afterOk) return true;
-    from = i + 1;
-  }
-}
-
-/// 截图 OCR 用的宽松匹配：一行文字里可以夹着游戏名（例如「云·蓝色星原：旅谣 4.0」
-/// 或「原神 · 每日委托」）。返回命中的字典条目和命中别名的长度（越长越具体）。
-/// 只在截图识别里使用；标题/目录/应用名识别仍用严格的 [matchDictionaryByName]。
-({GameDictionaryEntry entry, int aliasLength})? matchDictionaryInLooseText(String raw) {
-  final key = _matchKey(raw);
-  if (key.isEmpty) return null;
-  ({GameDictionaryEntry entry, int aliasLength})? best;
-  for (final e in kGameDictionary) {
-    for (final a in {...e.aliases, e.name}) {
-      final na = _matchKey(a);
-      // 太短的中文别名（1 个字）容易在任意 OCR 文本里误命中，要求至少 2 个字。
-      if (na.length < 2) continue;
-      if (!_containsAliasLoose(key, na)) continue;
-      if (best == null || na.length > best.aliasLength) {
-        best = (entry: e, aliasLength: na.length);
-      }
-    }
-  }
-  return best;
-}
-
 /// 没有字典命中时的展示名：取 exe 文件名（去扩展名），太像通用程序名就退到上级目录名。
 String guessDisplayName(String exePath) {
   final base = baseNameOf(exePath);
