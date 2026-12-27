@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import 'dialogs.dart';
+import 'sync_page.dart';
 import 'theme.dart';
 
 /// 设计上的诚实边界：这一页只写已经做到的事，绝不承诺还没做的。
@@ -17,15 +18,15 @@ class AboutDialog extends StatelessWidget {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('当前版本 · M2-4 自动识别与启动记录（含 M2-1：日历、游戏级启动提示；M2-2：路径识别、手动定位留档、自定义名称与图标；M2-3：今日页补记入口跳转日历、发现对话框不再提供添加游戏入口；M2-4：今日页只留一个补记入口，发现对话框只负责发现与纳入）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
+            const Text('当前版本 · M3 多设备同步（在 M2-4 的基础上新增：局域网设备配对、双向增量合并、冲突按操作时钟收敛、图标随引用同步。M2-1…M2-4 的游戏识别、启动提示、日历与补记保持不变）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
             const SizedBox(height: 8),
-            const Text('这是一个单机自用工具：手动或自动发现游戏，添加区服与账号，每天亲手确认一次「每日奖励已领完」。不需要登录，不联网。', style: TextStyle(fontSize: 13.5, height: 1.65)),
+            const Text('这是一个自用工具：手动或自动发现游戏，添加区服与账号，每天亲手确认一次「每日奖励已领完」。不需要登录；平时完全离线可用。设备同步默认关闭，只有你手动开启并配对后才会在局域网内直连合并。', style: TextStyle(fontSize: 13.5, height: 1.65)),
             const SizedBox(height: 14),
             const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。日历页按月查看每天：全部完成涂绿、有遗漏涂红，补记后也算全部完成；点任意一天可以查看、补记或撤回补记。今日页只保留一个补记入口「哪天领完忘了记？点击跳转日历界面补记」，点一下到日历，由你自己选哪天补记；主界面不再重复显示昨日补记提醒。在「编辑游戏」里可以自定义游戏名和图标。'),
             const _AboutItem(icon: Icons.travel_explore_rounded, text: '已具备（Windows）：扫描注册表卸载项、Steam 库与常见安装目录，自动发现常见二游；添加游戏时可以粘贴路径，或用「浏览程序…」选 .exe、「浏览目录…」选目录来精准识别名称、图标和启动记录。Android：自动列出系统标为游戏的应用；添加游戏时也可以从本机全部已安装应用里选（带上应用名和图标）。手动定位过或选过的游戏会留在「发现本机游戏」里。所有候选都由你点「纳入清单」才加入。'),
             const _AboutItem(icon: Icons.monitor_heart_outlined, text: '已具备（默认关闭、仅本机）：Windows 每 5 秒查看已纳入的游戏是否在运行；Android 用系统「使用情况访问」读取游戏切到前台的时间。启动提示挂在游戏名旁（「今天启动过」），不是账号状态，也永远不会替你确认领完，不读游戏存档。'),
             const _AboutItem(icon: Icons.schedule_outlined, text: '尚未具备：系统通知/托盘、应用关闭后的后台提醒与启动记录。启动记录只在本应用打开时采集。'),
-            const _AboutItem(icon: Icons.sync_disabled_rounded, text: '尚未具备：多设备同步（计划用导出文件 + Tailscale 手动交换，最后写入胜出、补记保留原记录；目前还没有导出/导入）。'),
+            const _AboutItem(icon: Icons.sync_rounded, text: '已具备（M3，默认关闭）：在「设置 → 多设备同步」开启后，同一 Wi-Fi / 热点下的设备用 6 位一次性配对码互相配对；每约 20 秒自动双向同步，也可手动「立即同步」。同步游戏、区服、账号、每日确认与撤回、补记、删除记录、游戏启动记录和游戏图标；本机的路径/包名绑定、启动跟踪开关与设备设置不同步。同一账号同一天的确认/撤回、同字段的修改按操作时钟最大者胜出；启动记录取并集；删除优先。只在应用打开且开关开启时进行，局域网明文传输（未加密，不要连公共 Wi-Fi），不做跨网络穿透。'),
             const SizedBox(height: 10),
             const Text('数据位置', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
@@ -95,6 +96,8 @@ class SettingsPage extends StatelessWidget {
             const SizedBox(height: 16),
             _trackingCard(context, c),
             const SizedBox(height: 16),
+            _syncCard(context, c),
+            const SizedBox(height: 16),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(22),
@@ -118,7 +121,7 @@ class SettingsPage extends StatelessWidget {
                     ),
                 ]),
                 const SizedBox(height: 12),
-                const Text('这台设备的记录独立保存在本机，不联网、不上传。多设备同步还没做：后面会以手动确认的方式交换记录，不会偷偷自动合并；现在请不要在两台设备上同时录入后再指望它们自动对齐。', style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.65)),
+                const Text('记录优先保存在这台设备上，平时不联网、不上传。多设备同步默认关闭：只有你在「多设备同步」里开启并用配对码亲手添加设备后，才会在局域网内与这些设备直接交换记录，不经过云端。', style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.65)),
               ]),
             ),
             const SizedBox(height: 16),
@@ -137,6 +140,56 @@ class SettingsPage extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+
+  Widget _syncCard(BuildContext context, AppController c) {
+    final enabled = c.syncEnabled;
+    final peers = c.syncPeers;
+    final String summary;
+    if (!enabled) {
+      summary = '已关闭（默认）。开启后才会在局域网监听，并且只与配对过的设备交换数据。';
+    } else if (!c.syncRunning) {
+      summary = c.syncStartError ?? '正在开启同步服务…';
+    } else if (peers.isEmpty) {
+      summary = '已开启 · 正在监听端口 ${c.syncPort} · 还没有已配对设备';
+    } else {
+      summary = '已开启 · 正在监听端口 ${c.syncPort} · 已配对 ${peers.length} 台设备';
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(11)),
+            child: const Icon(Icons.sync_rounded, size: 21, color: AppColors.green),
+          ),
+          const SizedBox(width: 11),
+          const Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('多设备同步', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              SizedBox(height: 4),
+              Text(
+                '离线优先：每台设备都有完整记录；同一 Wi-Fi / 热点下，和亲手配对过的设备双向合并。不经过云端，默认关闭。',
+                style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55),
+              ),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        Text(summary, style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.6)),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          key: const Key('open-sync-page'),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SyncPage(controller: c))),
+          icon: const Icon(Icons.devices_rounded, size: 18),
+          label: const Text('打开设备同步'),
+        ),
+      ]),
     );
   }
 

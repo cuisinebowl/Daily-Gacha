@@ -4,9 +4,12 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- M3 设备同步：只在用户手动开启后监听局域网端口、和亲手配对过的设备直连（HttpServer/HttpClient）。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="每日二游"
         android:name="${applicationName}"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"

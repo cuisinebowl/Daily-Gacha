@@ -108,8 +108,9 @@ void main() {
       expect(g.servers.single.name, '默认区服');
       expect(g.servers.single.accounts.single.name, '主账号');
       expect(g.resetMinute, 240);
-      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 3);
+      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 4);
       expect(store.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='game_links'"), hasLength(1));
+      expect(store.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='sync_peers'"), hasLength(1));
       store.addServerAndAccount(gid, '天空岛', '大号');
       store.addServerAndAccount(gid, '天空岛', '小号');
       store.addAccount(g.servers.first.id, '补充号');
@@ -230,10 +231,11 @@ void main() {
       expect(resetOf(gidA), 300, reason: '没有自己的时间，继承旧全局默认 05:00');
       expect(resetOf(gidB), 300);
       expect(resetOf(gidC), 720, reason: '旧库里游戏自己有的值保留，不被全局默认盖掉');
-      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 3);
+      expect(store.db.select('PRAGMA user_version').single.columnAt(0), 4);
       expect(store.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='game_links'"), hasLength(1),
-          reason: 'v1 旧库应一路迁移到 v3，本机绑定表随之建好');
-      expect(store.db.select("SELECT value FROM meta WHERE key='schema_version'").single['value'], '3');
+          reason: 'v1 旧库应一路迁移到 v4，本机绑定表与配对设备表随之建好');
+      expect(store.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='sync_peers'"), hasLength(1));
+      expect(store.db.select("SELECT value FROM meta WHERE key='schema_version'").single['value'], '4');
       expect(store.db.select("SELECT value FROM settings WHERE key='global_reset_minute'"), isEmpty);
       final ops = store.db.select("SELECT entity_id, value, clock, device_id FROM field_set_ops WHERE field='reset_minute' ORDER BY clock");
       expect(ops.length, 3);

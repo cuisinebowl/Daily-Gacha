@@ -265,9 +265,10 @@ void main() {
 
       final reopened = LocalStore.open(dbPath, deviceId: 'legacy-device');
       addTearDown(reopened.close);
-      expect(reopened.db.select('PRAGMA user_version').single.columnAt(0), 3);
-      expect(reopened.db.select("SELECT value FROM meta WHERE key='schema_version'").single['value'], '3');
+      expect(reopened.db.select('PRAGMA user_version').single.columnAt(0), 4);
+      expect(reopened.db.select("SELECT value FROM meta WHERE key='schema_version'").single['value'], '4');
       expect(reopened.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='game_links'"), hasLength(1));
+      expect(reopened.db.select("SELECT name FROM sqlite_master WHERE type='table' AND name='sync_peers'"), hasLength(1));
       final g = reopened.games().single;
       expect(g.id, gid);
       expect(g.name, '原神');

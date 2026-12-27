@@ -11,6 +11,9 @@ import 'data/local_store.dart';
 import 'discovery/game_dictionary.dart';
 import 'platform/platform_models.dart';
 import 'platform/platform_services.dart';
+import 'sync/sync_engine.dart';
+import 'sync/sync_models.dart';
+import 'sync/sync_repository.dart';
 
 /// 单个账号今天在主界面要显示的状态。
 class AccountDayView {
@@ -83,6 +86,14 @@ class AppController extends ChangeNotifier {
   Future<int>? _inflightLaunchCollect;
   String? lastMessage;
 
+  // ---------- 多设备同步（M3） ----------
+  SyncEngine? _syncEngine;
+  Future<void>? _syncStarting;
+  bool _disposed = false;
+
+  /// 开启同步失败时给界面看的最后一句话（成功或关闭后清空）。
+  String? syncStartError;
+
   // ---------- 发现（M2） ----------
   bool _scanning = false;
   DiscoveryScan? lastScan;
@@ -111,12 +122,17 @@ class AppController extends ChangeNotifier {
       unawaited(collectLaunchesNow());
     }
     if (platform.isAndroid) unawaited(refreshUsageAccess());
+    if (syncEnabled) unawaited(_startSyncIfNeeded());
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _ticker?.cancel();
     _launchTimer?.cancel();
+    final engine = _syncEngine;
+    _syncEngine = null;
+    if (engine != null) unawaited(engine.stop());
     super.dispose();
   }
 
@@ -504,6 +520,10 @@ class AppController extends ChangeNotifier {
   Future<void> onAppResumed() async {
     if (platform.isAndroid) await refreshUsageAccess();
     if (trackingEnabled) await collectLaunchesNow();
+    if (syncEnabled) {
+      await _startSyncIfNeeded();
+      await syncAllNow();
+    }
   }
 
   /// 立刻采集一次启动事实，返回本次新增的条数。未开启跟踪、平台不支持或正在采集时：
@@ -839,6 +859,155 @@ class AppController extends ChangeNotifier {
 
   void clearMessage() {
     lastMessage = null;
+  }
+
+  // ---------- 多设备同步（M3） ----------
+  //
+  // 离线优先：平时完全不联网；只有用户亲手打开「设备同步」后才在局域网/热点内监听，
+  // 并且只和用 6 位配对码亲手配对过的设备交换数据。关闭开关或退出应用即停止监听。
+
+  /// 是否开启了设备同步（默认关闭；关闭时不监听任何端口）。
+  bool get syncEnabled => store.setting('sync_enabled') == '1';
+  bool get syncRunning => _syncEngine?.running ?? false;
+  int? get syncPort => _syncEngine?.running == true ? _syncEngine!.port : null;
+  PairingInvite? get syncInvite => _syncEngine?.invite;
+  List<SyncPeerRow> get syncPeers => listSyncPeers(store);
+  String get syncPlatform => Platform.isAndroid ? 'android' : (Platform.isWindows ? 'windows' : Platform.operatingSystem);
+
+  /// 这台设备给别的设备看的名字（可在同步页修改）。
+  String get deviceName {
+    final v = store.setting('device_name').trim();
+    if (v.isNotEmpty) return v;
+    if (Platform.isAndroid) return 'Android 手机';
+    if (Platform.isWindows) return 'Windows 电脑';
+    return '这台设备';
+  }
+
+  void setDeviceName(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    store.setSetting('device_name', clean.length > 40 ? clean.substring(0, 40) : clean);
+    notifyListeners();
+  }
+
+  void _onSyncChanged() {
+    if (_disposed) return;
+    notifyListeners();
+  }
+
+  Future<void> _startSyncIfNeeded() async {
+    if (_syncEngine != null || _disposed) return;
+    final starting = _syncStarting;
+    if (starting != null) return starting;
+    final f = _doStartSync();
+    _syncStarting = f;
+    try {
+      await f;
+    } finally {
+      if (identical(_syncStarting, f)) _syncStarting = null;
+    }
+  }
+
+  Future<void> _doStartSync() async {
+    final engine = SyncEngine(
+      store: store,
+      dataDir: dataDir,
+      deviceName: () => deviceName,
+      onChanged: _onSyncChanged,
+    );
+    _syncEngine = engine;
+    syncStartError = null;
+    try {
+      await engine.start();
+    } catch (e) {
+      syncStartError = friendlySyncError(e);
+      if (identical(_syncEngine, engine)) _syncEngine = null;
+      try {
+        await engine.stop();
+      } catch (_) {}
+      _onSyncChanged();
+      return;
+    }
+    // 启动过程中用户又关掉了开关/页面销毁了：不要留下监听。
+    if (_disposed || !syncEnabled) {
+      if (identical(_syncEngine, engine)) _syncEngine = null;
+      try {
+        await engine.stop();
+      } catch (_) {}
+      return;
+    }
+    _onSyncChanged();
+  }
+
+  /// 用户手动开/关设备同步。开启失败不抛出，原因写进 [syncStartError]。
+  Future<void> setSyncEnabled(bool enabled) async {
+    store.setSetting('sync_enabled', enabled ? '1' : '0');
+    if (enabled) {
+      await _startSyncIfNeeded();
+    } else {
+      final engine = _syncEngine;
+      _syncEngine = null;
+      syncStartError = null;
+      await engine?.stop();
+    }
+    _onSyncChanged();
+  }
+
+  Future<List<String>> localSyncAddresses() async {
+    final engine = _syncEngine;
+    if (engine == null || !engine.running) return const [];
+    return engine.localAddresses();
+  }
+
+  /// 配对需要本机也在监听（对方要回连这台设备、把数据推过来）。
+  Future<void> _ensureSyncForPairing() async {
+    if (!syncEnabled) {
+      await setSyncEnabled(true);
+    } else {
+      await _startSyncIfNeeded();
+    }
+    final engine = _syncEngine;
+    if (engine == null || !engine.running) {
+      throw SyncException(syncStartError ?? '同步服务没有开启');
+    }
+  }
+
+  /// 生成一次性 6 位配对码（5 分钟有效）。会给别的设备看的配对页用。
+  Future<PairingInvite> createPairingInvite() async {
+    await _ensureSyncForPairing();
+    return _syncEngine!.createInvite();
+  }
+
+  /// 作为发起方：用对方的地址 + 配对码配对，成功后立刻同步一轮。
+  Future<SyncPeerRow> pairWithDevice({required String host, required int port, required String code}) async {
+    await _ensureSyncForPairing();
+    final peer = await _syncEngine!.pairWithDevice(host: host, port: port, code: code);
+    await _syncEngine!.syncPeer(peer.deviceId);
+    _onSyncChanged();
+    return peer;
+  }
+
+  Future<List<NearbyDevice>> discoverNearbyDevices() async {
+    final engine = _syncEngine;
+    if (engine == null || !engine.running) return const [];
+    return engine.discoverNearby();
+  }
+
+  Future<SyncRoundResult?> syncPeerNow(String deviceId) async {
+    final engine = _syncEngine;
+    if (engine == null || !engine.running) return null;
+    return engine.syncPeer(deviceId);
+  }
+
+  Future<void> syncAllNow() async {
+    final engine = _syncEngine;
+    if (engine == null || !engine.running) return;
+    await engine.syncAll();
+  }
+
+  void unpairDevice(String deviceId) {
+    removeSyncPeer(store, deviceId);
+    notifyListeners();
   }
 }
 

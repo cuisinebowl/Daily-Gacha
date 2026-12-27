@@ -230,7 +230,7 @@ class _SideRail extends StatelessWidget {
           child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [Icon(Icons.wifi_off_rounded, size: 15, color: AppColors.green), SizedBox(width: 6), Text('离线可用', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green))]),
             SizedBox(height: 6),
-            Text('所有记录只保存在这台设备上。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+            Text('记录优先存在本机；设备同步默认关闭。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
           ]),
         ),
       ]),

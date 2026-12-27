@@ -32,7 +32,7 @@ class LocalStore {
 
   void _migrate() {
     final v = db.select('PRAGMA user_version').first.columnAt(0) as int;
-    if (v >= 3) return;
+    if (v >= 4) return;
     db.execute('BEGIN');
     try {
       if (v < 1) {
@@ -153,6 +153,23 @@ class LocalStore {
         _setMeta('schema_version', '3');
         db.execute('PRAGMA user_version = 3');
       }
+      if (v < 4) {
+        // v4（M3）：已配对的其他设备。地址与共享密钥只留在本机，不属于同步表清单。
+        db.execute('''
+        CREATE TABLE IF NOT EXISTS sync_peers(
+          device_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          address TEXT NOT NULL,
+          token TEXT NOT NULL,
+          paired_at TEXT NOT NULL,
+          last_synced_at TEXT,
+          last_result TEXT
+        );
+        ''');
+        _setMeta('schema_version', '4');
+        db.execute('PRAGMA user_version = 4');
+      }
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');
@@ -191,6 +208,12 @@ class LocalStore {
     final current = _lamport();
     if (observed > current) _setMeta('lamport', '$observed');
   }
+
+  /// 本机 Lamport 时钟当前值（多设备同步导入后观察远端时钟用）。
+  int get lamportValue => _lamport();
+
+  /// 收到远端操作后推进本机时钟：下一次本地写入的时钟一定大于它。
+  void observeClock(int remoteClock) => _bumpLamport(remoteClock);
 
   /// 本机设备 ID；首次打开时由调用方生成并持久化。
   String get storedDeviceId => db.select('SELECT value FROM meta WHERE key=?', ['device_id']).single.columnAt(0) as String;
