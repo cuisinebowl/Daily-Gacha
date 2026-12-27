@@ -17,13 +17,13 @@ class AboutDialog extends StatelessWidget {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('当前版本 · M2 自动识别与启动记录', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
+            const Text('当前版本 · M2 自动识别与启动记录（修订：日历、游戏级启动提示、截图识别、路径识别）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
             const SizedBox(height: 8),
             const Text('这是一个单机自用工具：手动或自动发现游戏，添加区服与账号，每天亲手确认一次「每日奖励已领完」。不需要登录，不联网。', style: TextStyle(fontSize: 13.5, height: 1.65)),
             const SizedBox(height: 14),
-            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记昨日并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。'),
-            const _AboutItem(icon: Icons.travel_explore_rounded, text: '已具备（Windows）：扫描注册表卸载项、Steam 库与常见安装目录，自动发现常见二游；认不出时可手动选择程序或目录识别。Android：从系统已安装的游戏应用里找候选。所有候选都由你点「纳入清单」才加入，图标会一并带过来。'),
-            const _AboutItem(icon: Icons.monitor_heart_outlined, text: '已具备（默认关闭、仅本机）：Windows 每 5 秒查看已纳入的游戏是否在运行；Android 用系统「使用情况访问」读取游戏切到前台的时间。它只会提示「今天有启动 · 尚未确认」，永远不会替你确认领完，也不读游戏存档。'),
+            const _AboutItem(icon: Icons.check_circle_outline, text: '已具备：手动添加游戏/区服/账号；每日确认、撤回；补记并保留原记录；每款游戏单独设置每日刷新时间；本地 SQLite 落盘。日历页按月查看每天：全部完成涂绿、有遗漏涂红，补记后也算全部完成；点任意一天可以查看并补记。'),
+            const _AboutItem(icon: Icons.travel_explore_rounded, text: '已具备（Windows）：扫描注册表卸载项、Steam 库与常见安装目录，自动发现常见二游；添加游戏时可以粘贴或选择程序/目录路径来精准识别名称和图标并绑定启动记录。Android：自动列出系统标为游戏的应用，也可以从全部已安装应用里选，或上传截图离线识别游戏名并裁出图标。所有候选都由你点「纳入清单」才加入。'),
+            const _AboutItem(icon: Icons.monitor_heart_outlined, text: '已具备（默认关闭、仅本机）：Windows 每 5 秒查看已纳入的游戏是否在运行；Android 用系统「使用情况访问」读取游戏切到前台的时间。启动提示挂在游戏名旁（「今天启动过」），不是账号状态，也永远不会替你确认领完，不读游戏存档。'),
             const _AboutItem(icon: Icons.schedule_outlined, text: '尚未具备：系统通知/托盘、应用关闭后的后台提醒与启动记录。启动记录只在本应用打开时采集。'),
             const _AboutItem(icon: Icons.sync_disabled_rounded, text: '尚未具备：多设备同步（计划用导出文件 + Tailscale 手动交换，最后写入胜出、补记保留原记录；目前还没有导出/导入）。'),
             const SizedBox(height: 10),
@@ -154,14 +154,14 @@ class SettingsPage extends StatelessWidget {
       if (!enabled) {
         explain = '已关闭。开启后会用系统「使用情况访问」读取游戏切到前台的时间，只保存在本机；首先需要你在系统页面授权。';
       } else if (granted == true) {
-        explain = '已开启 · 使用情况访问已授权。只在本机读取已纳入游戏切到前台的时间；它只提示「今天有启动 · 尚未确认」，不会替你确认领完。';
+        explain = '已开启 · 使用情况访问已授权。只在本机读取已纳入游戏切到前台的时间；它只提示游戏级的「今天启动过」，不会替你确认领完。';
       } else {
         explain = '已开启 · 还没获得「使用情况访问」授权，暂时采集不到启动。请点下面的「去授权」，在系统页面里找到「每日二游」并打开。';
       }
     } else if (c.platform.isWindows) {
       explain = enabled
           ? '已开启：每 5 秒查看一次已纳入的游戏是否在运行（只在本应用打开时），记录只保存在本机。'
-          : '已关闭。开启后只在本机查看已纳入的游戏是否在运行，用来提示「今天有启动 · 尚未确认」；不会替你确认领完。';
+          : '已关闭。开启后只在本机查看已纳入的游戏是否在运行，用来提示游戏级的「今天启动过」；不会替你确认领完。';
     } else {
       explain = '已关闭。';
     }
@@ -238,8 +238,8 @@ class SettingsPage extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           c.platform.isAndroid
-              ? '发现方式：系统里已安装、被标记为游戏的应用。启动记录只读取已纳入游戏的「切到前台」事件；只在本应用打开时整理。'
-              : '发现方式：注册表卸载项、Steam 库与常见安装目录，也可以手动选择程序或目录。启动记录只对比已纳入的游戏程序全路径；只在本应用打开时查看。',
+              ? '发现方式：系统里已安装、被标记为游戏的应用；「添加游戏」里还可以从全部已安装应用里选，或上传截图离线识别游戏名和图标。启动记录只读取已纳入游戏的「切到前台」事件；只在本应用打开时整理。'
+              : '发现方式：注册表卸载项、Steam 库与常见安装目录；也可以在「添加游戏」里粘贴路径或手动选择程序、目录来精准识别。启动记录只对比已纳入的游戏程序全路径；只在本应用打开时查看。',
           style: const TextStyle(fontSize: 12, color: AppColors.muted, height: 1.6),
         ),
       ]),

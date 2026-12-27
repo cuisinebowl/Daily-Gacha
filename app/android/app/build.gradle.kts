@@ -47,3 +47,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // 截图识别：ML Kit 端侧中文文字识别（模型内置，离线可用，不上传图片）。
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+}

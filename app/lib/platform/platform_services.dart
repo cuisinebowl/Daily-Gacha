@@ -39,7 +39,20 @@ abstract class PlatformServices {
   Future<void> openUsageAccessSettings();
 
   /// Android：某段时间内切到前台的启动事件（按时间升序，同一应用连续界面切换已合并）。
-  Future<List<AndroidLaunchEvent>> usageLaunches({required DateTime since, required DateTime until});
+  Future<List<AndroidLaunchEvent>> usageLaunches({
+    required DateTime since,
+    required DateTime until,
+    List<String>? packages,
+  });
+
+  /// Android：本机所有带桌面入口的应用（含图标，是否游戏由系统标记）。
+  Future<List<InstalledApp>> listInstalledApps();
+
+  /// Android：系统图片选择器，返回复制到应用缓存里的图片路径；取消返回 null。
+  Future<String?> pickImage();
+
+  /// Android：离线 OCR 识别截图里的文字和位置；识别不了返回 null。
+  Future<OcrResult?> recognizeText(String imagePath);
 }
 
 /// 不接系统的空实现：测试与不支持的平台用。
@@ -70,7 +83,18 @@ class NoopPlatformServices implements PlatformServices {
   @override
   Future<void> openUsageAccessSettings() async {}
   @override
-  Future<List<AndroidLaunchEvent>> usageLaunches({required DateTime since, required DateTime until}) async => const [];
+  Future<List<AndroidLaunchEvent>> usageLaunches({
+    required DateTime since,
+    required DateTime until,
+    List<String>? packages,
+  }) async =>
+      const [];
+  @override
+  Future<List<InstalledApp>> listInstalledApps() async => const [];
+  @override
+  Future<String?> pickImage() async => null;
+  @override
+  Future<OcrResult?> recognizeText(String imagePath) async => null;
 }
 
 /// 应用入口用：按当前运行平台创建真实实现。测试不要调用它，直接注入假实现。

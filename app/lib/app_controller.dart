@@ -14,12 +14,16 @@ import 'platform/platform_services.dart';
 /// 单个账号今天在主界面要显示的状态。
 class AccountDayView {
   final AccountRow account;
+  /// 这一屏对应的游戏日（`YYYY-MM-DD`），不传日期时就是今天。
   final String serviceDay;
   final int resetMinute;
   final ConfirmOp? confirmation;
   final bool launchesToday;
   final MakeupOp? yesterdaysMakeup;
   final ConfirmOp? yesterdaysConfirmation;
+
+  /// 直接落在 [serviceDay] 这一天上的补记（从日历给过去某天补记时出现）。
+  final MakeupOp? makeupForDay;
 
   AccountDayView({
     required this.account,
@@ -29,18 +33,34 @@ class AccountDayView {
     required this.launchesToday,
     required this.yesterdaysMakeup,
     required this.yesterdaysConfirmation,
+    this.makeupForDay,
   });
 
-  /// 只有用户亲手确认才算已领完。
-  bool get done => confirmation?.completed == true;
+  /// 只有用户亲手确认（或亲手补记）才算已领完；启动记录从不参与判断。
+  bool get confirmedDone => confirmation?.completed == true;
+  bool get fixedByMakeup => makeupForDay?.makeup == true;
+  bool get done => confirmedDone || fixedByMakeup;
   bool get withdrawn => confirmation != null && !confirmation!.completed;
   bool get madeUp => yesterdaysMakeup?.makeup == true;
 
   String get statusLabel {
+    if (fixedByMakeup && !confirmedDone) return '已补记';
     if (done) return '今日已领完';
-    if (launchesToday) return '今天有启动 · 尚未确认';
     return '尚未确认';
   }
+}
+
+/// 某一天（每个游戏按自己的日界）的整体完成情况，用于日历着色。
+class CalendarDaySummary {
+  /// 这一天已经存在的账号数（在这天结束前创建）；没有则不计入。
+  final int eligible;
+  final int done;
+
+  const CalendarDaySummary({required this.eligible, required this.done});
+
+  bool get hasTracked => eligible > 0;
+  bool get allDone => eligible > 0 && done == eligible;
+  bool get hasMissed => eligible > 0 && done < eligible;
 }
 
 /// 把纯数据和系统时钟接到界面状态。所有「完成」只来自用户操作。
@@ -159,6 +179,127 @@ class AppController extends ChangeNotifier {
     return r;
   }
 
+  bool _hasActiveLink(String platform, String key) {
+    final link = store.linkFor(platform, key);
+    if (link == null) return false;
+    return store.games().any((g) => g.id == link.gameId);
+  }
+
+  String? _gameNameById(String id) {
+    for (final g in games) {
+      if (g.id == id) return g.name;
+    }
+    return null;
+  }
+
+  /// Android「全部已安装应用」选择器里点「纳入清单」：按应用名（或字典名）建游戏并绑定包名。
+  Future<({String gameId, bool created})> adoptInstalledApp(InstalledApp app, {String? name}) async {
+    final d = matchDictionaryByName(app.label);
+    final display = (name != null && name.trim().isNotEmpty) ? name.trim() : (d?.name ?? app.label);
+    final before = _hasActiveLink('android', app.packageName);
+    final rel = _storeIcon('android:${app.packageName}', app.iconPng);
+    final r = store.linkGame(
+      name: display,
+      platform: 'android',
+      kind: 'package',
+      key: app.packageName,
+      label: app.packageName,
+      dictionaryId: d?.id,
+      iconRef: rel,
+    );
+    if (rel != null) store.setGameIconIfEmpty(r.gameId, rel);
+    final actual = _gameNameById(r.gameId) ?? display;
+    lastMessage = before ? '「$actual」已在清单中' : '已把「$display」纳入清单';
+    notifyListeners();
+    return r;
+  }
+
+  /// 「添加游戏」对话框的统一入口。
+  /// - 附带 [candidate]（Windows 路径识别出的程序/目录）或 [app]（Android 已安装应用）时，
+  ///   创建/复用游戏后写本机绑定，之后才能记录它的启动；
+  /// - [iconRef] 是已经存好的图标（例如从截图裁出来的）；没有时用候选/应用的图标；
+  /// - 没填区服名时走默认的「默认区服 / 主账号」；填了就在新建时按填的加。
+  Future<({String gameId, bool created})> addGameWithAttachments({
+    required String name,
+    int resetMinute = defaultResetMinute,
+    String serverName = '',
+    String accountName = '',
+    DiscoveryCandidate? candidate,
+    InstalledApp? app,
+    String? iconRef,
+  }) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('请先填写游戏名称');
+    final sn = serverName.trim();
+    final an = accountName.trim();
+    final useDefault = sn.isEmpty;
+    var rel = iconRef;
+    String? platform;
+    String kind = '';
+    String key = '';
+    String label = '';
+    String? dictionaryId;
+    List<String> extras = const [];
+
+    if (candidate != null) {
+      platform = candidate.platform;
+      kind = candidate.kind;
+      key = candidate.key;
+      label = candidate.detail;
+      dictionaryId = candidate.dictionaryId;
+      rel ??= _storeIcon(candidate.key, candidate.iconPng);
+      extras = candidate.extraKeys;
+    } else if (app != null) {
+      platform = 'android';
+      kind = 'package';
+      key = app.packageName;
+      label = app.packageName;
+      dictionaryId = matchDictionaryByName(app.label)?.id;
+      rel ??= _storeIcon('android:${app.packageName}', app.iconPng);
+    }
+
+    ({String gameId, bool created}) result;
+    if (platform == null) {
+      final gid = store.addGame(clean, resetMinute: resetMinute, withDefaultSetup: useDefault);
+      if (!useDefault) store.addServerAndAccount(gid, sn, an.isEmpty ? '主账号' : an);
+      if (rel != null) store.setGameIconIfEmpty(gid, rel);
+      result = (gameId: gid, created: true);
+    } else {
+      final r = store.linkGame(
+        name: clean,
+        platform: platform,
+        kind: kind,
+        key: key,
+        label: label,
+        dictionaryId: dictionaryId,
+        iconRef: rel,
+        resetMinute: resetMinute,
+        withDefaultSetup: useDefault,
+      );
+      if (rel != null && rel != iconRef) store.setGameIconIfEmpty(r.gameId, rel);
+      // 用户这次在「添加游戏」里明确填了新的区服和账号：无论游戏是不是已经在清单里，都照填的加上。
+      if (!useDefault) {
+        store.addServerAndAccount(r.gameId, sn, an.isEmpty ? '主账号' : an);
+      }
+      for (final extra in extras) {
+        if (extra == key) continue;
+        store.attachLink(
+          gameId: r.gameId,
+          platform: platform,
+          kind: kind,
+          key: extra,
+          label: label,
+          dictionaryId: dictionaryId,
+        );
+      }
+      result = r;
+    }
+    final actual = _gameNameById(result.gameId) ?? clean;
+    lastMessage = result.created ? '已添加「$actual」' : '「$actual」已在清单中';
+    notifyListeners();
+    return result;
+  }
+
   /// 手动选择程序/目录后，让平台层识别它属于哪款游戏；认不出返回 null。
   Future<DiscoveryCandidate?> inspectManualPath(String path) async {
     try {
@@ -170,6 +311,21 @@ class AppController extends ChangeNotifier {
 
   Future<String?> pickProgram() => platform.pickProgram();
   Future<String?> pickDirectory() => platform.pickDirectory();
+
+  /// Android：调系统图片选择器，返回应用缓存里的图片路径；取消或失败返回 null。
+  Future<String?> pickScreenshot() async {
+    try {
+      return await platform.pickImage();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Android：离线 OCR 识别截图里的文字；失败抛出带人话的 StateError。
+  Future<OcrResult?> recognizeScreenshot(String imagePath) => platform.recognizeText(imagePath);
+
+  /// Android：读取本机全部带桌面入口的应用（用于「从已安装应用里选」）。
+  Future<List<InstalledApp>> listInstalledApps() => platform.listInstalledApps();
 
   /// 某款游戏图标在磁盘上的绝对路径；没有图标或文件不存在时为 null。
   String? iconFileFor(String gameId) {
@@ -203,6 +359,24 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       return null;
     }
+  }
+
+  /// 把内存里的 PNG（例如截图里裁出来的图标）落到应用数据目录；返回相对路径或 null。
+  String? storeIconBytes(String key, List<int> bytes) {
+    if (bytes.isEmpty) return null;
+    try {
+      return _storeIcon(key, 'b64:${base64Encode(bytes)}');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 相对图标路径 → 磁盘绝对路径（文件不存在时为 null）。
+  String? iconAbsPath(String? rel) {
+    final dir = dataDir;
+    if (dir == null || rel == null || rel.isEmpty) return null;
+    final f = File('$dir/$rel');
+    return f.existsSync() ? f.path : null;
   }
 
   // ---------- M2：启动记录 ----------
@@ -335,7 +509,7 @@ class AppController extends ChangeNotifier {
       if (since.isAfter(until)) since = until; // 设备时间被往回调过：不重复扫，从现在继续。
 
       if (links.isNotEmpty) {
-        final events = await platform.usageLaunches(since: since, until: until);
+        final events = await platform.usageLaunches(since: since, until: until, packages: links.keys.toList());
         for (final ev in events) {
           final link = links[ev.packageName];
           if (link == null) continue;
@@ -373,32 +547,124 @@ class AppController extends ChangeNotifier {
 
   String dayKeyFor(GameRow game) => dayKey(serviceDayFor(game));
 
-  AccountDayView viewFor(GameRow game, AccountRow account) {
+  /// 某账号在某个游戏日（默认今天）的状态。
+  /// 传 [day] 时，`confirmation`/`makeupForDay` 都落在这一天；`yesterdays*` 相对这一天往前一天。
+  AccountDayView viewFor(GameRow game, AccountRow account, {String? day}) {
     final reset = game.resetMinute;
-    final day = serviceDayAt(now, reset);
-    final todayKey = dayKey(day);
-    final yKey = dayKey(DateTime(day.year, day.month, day.day - 1));
+    final current = serviceDayAt(now, reset);
+    final viewDate = (day == null ? null : parseDayKey(day)) ?? current;
+    final key = dayKey(viewDate);
+    final yKey = dayKey(DateTime(viewDate.year, viewDate.month, viewDate.day - 1));
     return AccountDayView(
       account: account,
-      serviceDay: todayKey,
+      serviceDay: key,
       resetMinute: reset,
-      confirmation: store.confirmWinner(account.id, todayKey),
-      launchesToday: store.hasLaunchInWindow(game.id, day, reset),
+      confirmation: store.confirmWinner(account.id, key),
+      launchesToday: store.hasLaunchInWindow(game.id, viewDate, reset),
       yesterdaysMakeup: store.makeupWinner(account.id, yKey),
       yesterdaysConfirmation: store.confirmWinner(account.id, yKey),
+      makeupForDay: store.makeupWinner(account.id, key),
     );
   }
 
-  ({int done, int total}) summaryFor(GameRow game) {
+  ({int done, int total}) summaryFor(GameRow game, {String? day}) {
     var done = 0;
     var total = 0;
     for (final s in game.servers) {
       for (final a in s.accounts) {
         total++;
-        if (viewFor(game, a).done) done++;
+        if (viewFor(game, a, day: day).done) done++;
       }
     }
     return (done: done, total: total);
+  }
+
+  /// 这款游戏在指定游戏日是否启动过（只作游戏级提示，不代表任何账号完成）。
+  bool launchedOn(GameRow game, String day) {
+    final d = parseDayKey(day);
+    if (d == null) return false;
+    return store.hasLaunchInWindow(game.id, d, game.resetMinute);
+  }
+
+  // ---------- 日历 ----------
+
+  /// 每个账号的创建时刻（一次查出，供当页的日期计算复用）。
+  Map<String, DateTime?> accountBirthTimes() {
+    final out = <String, DateTime?>{};
+    for (final g in games) {
+      for (final s in g.servers) {
+        for (final a in s.accounts) {
+          out[a.id] = store.accountCreatedAt(a.id);
+        }
+      }
+    }
+    return out;
+  }
+
+  DateTime? _birth(String accountId, Map<String, DateTime?>? births) {
+    return births != null && births.containsKey(accountId) ? births[accountId] : store.accountCreatedAt(accountId);
+  }
+
+  /// 这个账号在 [day] 这一天是不是已经存在（当天窗口结束前添加的才算）。
+  /// 刚添加的账号不该让过去的日期变成「有遗漏」。
+  bool accountCountsForDay(GameRow game, AccountRow account, String day, {Map<String, DateTime?>? births}) {
+    final d = parseDayKey(day);
+    if (d == null) return false;
+    final created = _birth(account.id, births);
+    if (created == null) return true; // 老数据没有创建时间：按存在处理
+    final w = serviceWindow(d, game.resetMinute);
+    return created.toUtc().isBefore(w.end.toUtc());
+  }
+
+  /// 某一天所有游戏的完成情况（未来日期、尚未有账号的日期 eligible 为 0）。
+  CalendarDaySummary calendarSummaryFor(String day, {Map<String, DateTime?>? births}) {
+    var eligible = 0;
+    var done = 0;
+    for (final g in games) {
+      if (day.compareTo(dayKeyFor(g)) > 0) continue; // 对这款游戏来说还没到这一天
+      for (final s in g.servers) {
+        for (final a in s.accounts) {
+          if (!accountCountsForDay(g, a, day, births: births)) continue;
+          eligible++;
+          if (viewFor(g, a, day: day).done) done++;
+        }
+      }
+    }
+    return CalendarDaySummary(eligible: eligible, done: done);
+  }
+
+  /// 日历里给某一天点「完成」：今天走原来的确认；过去的日子写一条补记（原记录保留）。
+  /// 未来的日期、或当前游戏日之后的日子不做任何事。
+  void markDoneOn(GameRow game, ServerRow server, AccountRow account, String day) {
+    final currentKey = dayKeyFor(game);
+    if (day.compareTo(currentKey) > 0) return;
+    if (day == currentKey) {
+      markDone(game, server, account);
+      return;
+    }
+    store.makeUp(account.id, day);
+    lastMessage = '已为「${account.name}」补记 $day：奖励已领完（原记录保留）';
+    notifyListeners();
+  }
+
+  /// 日历里撤回某天的完成：今天撤回确认；过去的日子只撤回补记（或误点的历史确认）。
+  void undoDoneOn(GameRow game, ServerRow server, AccountRow account, String day) {
+    final currentKey = dayKeyFor(game);
+    if (day.compareTo(currentKey) > 0) return;
+    if (day == currentKey) {
+      withdraw(game, server, account);
+      return;
+    }
+    final v = viewFor(game, account, day: day);
+    if (v.fixedByMakeup) {
+      store.withdrawMakeup(account.id, day);
+      lastMessage = '已撤回「${account.name}」$day 的补记';
+      notifyListeners();
+    } else if (v.confirmedDone) {
+      store.withdraw(account.id, day);
+      lastMessage = '已撤回「${account.name}」$day 的完成确认';
+      notifyListeners();
+    }
   }
 
   /// 用户亲手标记「每日奖励已领完」。日期按点击这一刻的生效重置时间计算。

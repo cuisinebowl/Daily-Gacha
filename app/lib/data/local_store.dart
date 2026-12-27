@@ -11,13 +11,15 @@ import '../core/vectors.dart';
 class LocalStore {
   final Database db;
   final String deviceId;
+  final DateTime Function()? _clock;
 
-  LocalStore._(this.db, this.deviceId);
+  LocalStore._(this.db, this.deviceId, this._clock);
 
   /// 打开一个文件（或 ':memory:'）。必须设置本机设备 ID。
-  static LocalStore open(String path, {required String deviceId}) {
+  /// [now] 可选，给测试注入可变的时钟；缺省用系统时间。
+  static LocalStore open(String path, {required String deviceId, DateTime Function()? now}) {
     final db = sqlite3.open(path);
-    final store = LocalStore._(db, deviceId);
+    final store = LocalStore._(db, deviceId, now);
     db.execute('PRAGMA foreign_keys = ON');
     if (path != ':memory:') {
       db.execute('PRAGMA journal_mode = WAL');
@@ -353,7 +355,7 @@ class LocalStore {
   int deleteOpsCount() => db.select('SELECT COUNT(*) AS n FROM delete_ops').single['n']! as int;
 
   /// 没有持久化时间的时钟：由调用方在操作时传入更准确，但 app 需要默认。
-  DateTime clockNow() => DateTime.now().toUtc();
+  DateTime clockNow() => (_clock?.call() ?? DateTime.now()).toUtc();
 
   // ---------- 每日确认、撤回、补记 ----------
 
@@ -571,9 +573,28 @@ class LocalStore {
 
   String? gameIconRef(String gameId) => currentFieldValue('game', gameId, 'icon_ref');
 
+  /// 游戏还没有图标时补一个（例如截图标里的图标）；已有图标不覆盖。返回是否写入。
+  bool setGameIconIfEmpty(String gameId, String iconRef) {
+    if (iconRef.isEmpty) return false;
+    if (currentFieldValue('game', gameId, 'icon_ref') != null) return false;
+    return _write((c) {
+      db.execute('UPDATE games SET icon_ref=? WHERE id=?', [iconRef, gameId]);
+      _addFieldOp(c, 'game', gameId, 'icon_ref', iconRef);
+      return true;
+    });
+  }
+
   /// 某款游戏在今天这个窗口里是否有过启动（给列表/卡片用的便捷查询）。
   bool gameLaunchedInWindow(String gameId, DateTime serviceDay, int resetMinute) =>
       hasLaunchInWindow(gameId, serviceDay, resetMinute);
+
+  /// 账号的创建时刻。日历判断「那天是否已经有这个账号」用。
+  DateTime? accountCreatedAt(String accountId) {
+    final rows = db.select('SELECT created_at FROM accounts WHERE id = ?', [accountId]);
+    if (rows.isEmpty) return null;
+    final raw = rows.first['created_at'];
+    return raw is String ? DateTime.tryParse(raw) : null;
+  }
 
   /// 在某账号对应的那一个每日窗口内，游戏是否有启动事实。
   /// 只代表游戏启动过，不代表某个账号玩过，更不代表领过奖励。

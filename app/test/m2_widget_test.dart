@@ -37,6 +37,9 @@ class _FakePlatform implements PlatformServices {
   bool openedSettings = false;
   List<AndroidLaunchEvent> events = const [];
   int usageCalls = 0;
+  List<InstalledApp> installedApps = const [];
+  String? pickedImage;
+  OcrResult ocrResult = OcrResult.empty;
 
   @override
   bool get supportsDiscovery => isWindows || isAndroid;
@@ -77,12 +80,23 @@ class _FakePlatform implements PlatformServices {
   }
 
   @override
-  Future<List<AndroidLaunchEvent>> usageLaunches({required DateTime since, required DateTime until}) async {
+  Future<List<AndroidLaunchEvent>> usageLaunches({required DateTime since, required DateTime until, List<String>? packages}) async {
     usageCalls++;
     final s = since.toUtc().millisecondsSinceEpoch;
     final e = until.toUtc().millisecondsSinceEpoch;
-    return events.where((ev) => ev.timestampMillis >= s && ev.timestampMillis < e).toList();
+    return events
+        .where((ev) => ev.timestampMillis >= s && ev.timestampMillis < e && (packages == null || packages.contains(ev.packageName)))
+        .toList();
   }
+
+  @override
+  Future<List<InstalledApp>> listInstalledApps() async => installedApps;
+
+  @override
+  Future<String?> pickImage() async => pickedImage;
+
+  @override
+  Future<OcrResult> recognizeText(String imagePath) async => ocrResult;
 }
 
 void main() {
@@ -190,8 +204,12 @@ void main() {
     await tester.pumpAndSettle();
     final account = game.servers.single.accounts.single;
     expect(c.viewFor(game, account).done, isFalse, reason: '启动事实不会自动标成已领完');
-    expect(find.text('今天有启动 · 尚未确认'), findsWidgets);
-    expect(find.text('本机今天见过该游戏启动 · 仅作提示'), findsOneWidget);
+    // 启动提示挂在游戏名旁（左侧游戏卡 + 当前游戏卡各一处），不掺进每个账号的状态里。
+    expect(find.text('今天启动过'), findsWidgets);
+    expect(find.text('今天有启动 · 尚未确认'), findsNothing);
+    final hintWidgets = tester.widgetList<Text>(find.text('今天启动过')).toList();
+    expect(hintWidgets.length, lessThanOrEqualTo(2), reason: '两个账号也只按游戏显示，不按账号重复');
+    expect(find.text('尚未确认'), findsWidgets, reason: '账号状态仍只表达「还没确认」');
 
     // 用户亲手确认仍然可以完成今日状态。
     await tester.ensureVisible(find.widgetWithText(FilledButton, '每日奖励已领完'));
@@ -199,6 +217,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '每日奖励已领完'));
     await tester.pumpAndSettle();
     expect(find.text('今日已领完'), findsOneWidget);
+    expect(find.text('今天启动过'), findsWidgets, reason: '确认领完后，游戏级的启动提示仍在，它只陈述启动过');
     expect(c.viewFor(game, account).done, isTrue);
     expect(store.launchCountForGame(game.id), 1, reason: '确认不会改动启动事实');
   });

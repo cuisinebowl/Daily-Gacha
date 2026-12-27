@@ -330,7 +330,19 @@ try {
   @override
   Future<void> openUsageAccessSettings() async {}
   @override
-  Future<List<AndroidLaunchEvent>> usageLaunches({required DateTime since, required DateTime until}) async => const [];
+  Future<List<AndroidLaunchEvent>> usageLaunches({
+    required DateTime since,
+    required DateTime until,
+    List<String>? packages,
+  }) async =>
+      const [];
+  // 应用清单选择、截图 OCR 是 Android 的能力；Windows 用「指定程序/目录路径」。
+  @override
+  Future<List<InstalledApp>> listInstalledApps() async => const [];
+  @override
+  Future<String?> pickImage() async => null;
+  @override
+  Future<OcrResult?> recognizeText(String imagePath) async => null;
 
   // ------------------------------------------------------------------ 系统清单
 

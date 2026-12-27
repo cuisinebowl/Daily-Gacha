@@ -1,13 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../core/calendar.dart';
 import '../data/local_store.dart';
+import '../discovery/game_dictionary.dart';
+import '../platform/platform_models.dart';
+import 'calendar_page.dart';
 import 'dialogs.dart';
 import 'discovery_dialog.dart';
+import 'game_bits.dart';
+import 'installed_apps_dialog.dart';
+import 'screenshot_dialog.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 
@@ -57,7 +65,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
-  int _section = 0; // 0 = 今日, 1 = 设置
+  int _section = 0; // 0 = 今日, 1 = 设置, 2 = 日历
   String? _selectedGameId;
   String? _lastMessage;
   final _scaffoldKey = GlobalKey<ScaffoldMessengerState>();
@@ -151,18 +159,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 _TopBar(section: _section, onSelect: (i) => setState(() => _section = i), onAdd: _addGameDialog),
                 const Divider(height: 1),
                 Expanded(
-                  child: _section == 0
-                      ? (selected == null
-                          ? _EmptyState(onDiscover: _openDiscoveryDialog, onManual: _addGameDialog)
-                          : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog, onDiscover: _openDiscoveryDialog))
-                      : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog),
+                  child: _section == 2
+                      ? CalendarPage(controller: c, embedded: true)
+                      : (_section == 0
+                          ? (selected == null
+                              ? _EmptyState(onDiscover: _openDiscoveryDialog, onManual: _addGameDialog)
+                              : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog, onDiscover: _openDiscoveryDialog))
+                          : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog)),
                 ),
               ]);
             }
             return Row(children: [
               _SideRail(section: _section, onSelect: (i) => setState(() => _section = i)),
               Expanded(
-                child: _section == 0
+                child: _section == 2
+                    ? CalendarPage(controller: c)
+                    : (_section == 0
                     ? _TodayScreen(
                         controller: c,
                         selectedId: selected?.id,
@@ -172,7 +184,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         onEdit: selected == null ? null : () => _openGameEditor(selected),
                         onDelete: selected == null ? null : () => _deleteSelected(selected),
                       )
-                    : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog),
+                    : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog, onOpenManualAdd: _addGameDialog)),
               ),
             ]);
           }),
@@ -204,6 +216,7 @@ class _SideRail extends StatelessWidget {
           ]),
         ),
         _navItem(0, Icons.checklist_rounded, '今日清单'),
+        _navItem(2, Icons.calendar_month_rounded, '日历'),
         _navItem(1, Icons.tune_rounded, '设置'),
         const Spacer(),
         Container(
@@ -276,6 +289,7 @@ class _TopBar extends StatelessWidget {
         const Text('每日二游', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const Spacer(),
         TextButton(onPressed: () => onSelect(0), child: Text('今日', style: TextStyle(fontWeight: section == 0 ? FontWeight.w800 : FontWeight.w500))),
+        TextButton(onPressed: () => onSelect(2), child: Text('日历', style: TextStyle(fontWeight: section == 2 ? FontWeight.w800 : FontWeight.w500))),
         TextButton(onPressed: () => onSelect(1), child: Text('设置', style: TextStyle(fontWeight: section == 1 ? FontWeight.w800 : FontWeight.w500))),
         if (section == 0) IconButton(onPressed: onAdd, tooltip: '添加游戏', icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.green)),
       ]),
@@ -491,13 +505,17 @@ class _GameChips extends StatelessWidget {
           child: Row(children: [
             Container(width: 4, height: 30, decoration: BoxDecoration(color: active ? AppColors.green : AppColors.line, borderRadius: BorderRadius.circular(4))),
             const SizedBox(width: 10),
-            _GameAvatar(controller: controller, game: g, size: 34),
+            GameAvatar(controller: controller, game: g, size: 34),
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
                 const SizedBox(height: 2),
-                Text('每日 ${formatMinute(g.resetMinute)} 刷新', style: TextStyle(fontSize: 11.5, color: active ? AppColors.green : AppColors.muted)),
+                Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text('每日 ${formatMinute(g.resetMinute)} 刷新', style: TextStyle(fontSize: 11.5, color: active ? AppColors.green : AppColors.muted)),
+                  // 启动提示只挂在游戏上，不挂在任何账号上。
+                  if (controller.launchedOn(g, controller.dayKeyFor(g))) const LaunchHint(dense: true),
+                ]),
               ]),
             ),
             const SizedBox(width: 6),
@@ -520,34 +538,16 @@ class _GameChips extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(6, 0, 16, 0),
           alignment: Alignment.center,
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            _GameAvatar(controller: controller, game: g, size: 28),
+            GameAvatar(controller: controller, game: g, size: 28),
             const SizedBox(width: 7),
             Text(g.name, style: TextStyle(fontSize: 14, color: active ? Colors.white : AppColors.ink, fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
+            if (controller.launchedOn(g, controller.dayKeyFor(g))) ...[
+              const SizedBox(width: 6),
+              const LaunchHint(dense: true),
+            ],
           ]),
         ),
       ),
-    );
-  }
-}
-
-/// 游戏头像：纳入清单时从候选带过来的图标；没有图标（例如手动输入的游戏）用统一的占位图。
-class _GameAvatar extends StatelessWidget {
-  final AppController controller;
-  final GameRow game;
-  final double size;
-  const _GameAvatar({required this.controller, required this.game, this.size = 40});
-
-  @override
-  Widget build(BuildContext context) {
-    final path = controller.iconFileFor(game.id);
-    return Container(
-      width: size,
-      height: size,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(size * 0.28)),
-      child: path != null
-          ? Image.file(File(path), fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(Icons.sports_esports_rounded, size: size * 0.52, color: AppColors.green))
-          : Icon(Icons.sports_esports_rounded, size: size * 0.52, color: AppColors.green),
     );
   }
 }
@@ -569,9 +569,15 @@ class _SelectedGameCard extends StatelessWidget {
       decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          _GameAvatar(controller: controller, game: game, size: 40),
+          GameAvatar(controller: controller, game: game, size: 40),
           const SizedBox(width: 11),
-          Expanded(child: Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              if (controller.launchedOn(game, controller.dayKeyFor(game)))
+                const Padding(padding: EdgeInsets.only(top: 4), child: LaunchHint()),
+            ]),
+          ),
           if (s.total > 0 && s.done == s.total) const Pill(text: '今日完成', foreground: AppColors.green, background: AppColors.greenSoft),
         ]),
         const SizedBox(height: 8),
@@ -616,9 +622,15 @@ class _GameCard extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              _GameAvatar(controller: c, game: game, size: 38),
+              GameAvatar(controller: c, game: game, size: 38),
               const SizedBox(width: 10),
-              Expanded(child: Text(game.name, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                  if (c.launchedOn(game, c.dayKeyFor(game)))
+                    const Padding(padding: EdgeInsets.only(top: 4), child: LaunchHint()),
+                ]),
+              ),
               if (onEdit != null) OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('管理')),
               if (onDelete != null) IconButton(onPressed: onDelete, tooltip: '移除游戏', icon: const Icon(Icons.delete_outline_rounded, color: AppColors.muted)),
             ]),
@@ -720,7 +732,8 @@ class _AccountCard extends StatelessWidget {
     final c = controller;
     final v = c.viewFor(game, account);
     final done = v.done;
-    final Color accent = done ? AppColors.green : (v.launchesToday ? AppColors.amber : AppColors.muted);
+    // 账号级状态只表达「有没有亲手确认/补记」；启动提示是游戏级的，不在这里出现。
+    const Color accent = AppColors.muted;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       decoration: BoxDecoration(
@@ -742,8 +755,8 @@ class _AccountCard extends StatelessWidget {
           Expanded(child: Text(account.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
           Pill(
             text: v.statusLabel,
-            foreground: accent,
-            background: done ? AppColors.greenSoft : (v.launchesToday ? AppColors.amberSoft : AppColors.bg),
+            foreground: done ? AppColors.green : accent,
+            background: done ? AppColors.greenSoft : AppColors.bg,
             icon: done ? Icons.check_circle_rounded : null,
           ),
         ]),
@@ -819,7 +832,6 @@ class _Footline extends StatelessWidget {
         )
       else
         const Text('昨天已完成', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-      if (v.launchesToday) const Text('本机今天见过该游戏启动 · 仅作提示', style: TextStyle(fontSize: 12, color: AppColors.muted)),
     ]);
   }
 }
@@ -954,8 +966,26 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
   final _gameName = TextEditingController();
   final _serverName = TextEditingController();
   final _accountName = TextEditingController(text: '主账号');
+  final _pathController = TextEditingController();
   int _newGameResetMinute = defaultResetMinute;
   String? _error;
+
+  // ---- 新建游戏时的识别辅助（都可选） ----
+  DiscoveryCandidate? _candidate; // Windows 路径识别出的程序 / 目录
+  bool _inspecting = false;
+  String? _pathHint;
+  InstalledApp? _app; // Android 从已安装应用里选的应用
+  Uint8List? _iconBytes; // 图标预览
+  String? _iconSource; // 预览图标的来源说明
+  String? _previewIconRef; // 已经存盘的图标（从截图裁出来时）
+  bool _pickingImage = false;
+
+  ButtonStyle get _smallOutlined => OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        visualDensity: VisualDensity.compact,
+        textStyle: const TextStyle(fontFamily: 'Microsoft YaHei', fontSize: 12.5, fontWeight: FontWeight.w600),
+      );
 
   @override
   void initState() {
@@ -974,12 +1004,126 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     _gameName.dispose();
     _serverName.dispose();
     _accountName.dispose();
+    _pathController.dispose();
     super.dispose();
   }
 
   GameRow? get _game => widget.controller.games.where((g) => g.id == _gameId).firstOrNull;
 
-  void _saveNewGame() {
+  void _setIconPreview(String? source, Uint8List? bytes) {
+    _iconSource = bytes == null ? null : source;
+    _iconBytes = bytes;
+  }
+
+  /// Windows：识别输入框里的程序或目录路径，识别出候选就顺手填好名称和图标。
+  Future<void> _inspectPath() async {
+    final raw = _pathController.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _pathHint = '先粘贴或选择一个程序 / 安装目录的路径');
+      return;
+    }
+    setState(() {
+      _inspecting = true;
+      _pathHint = null;
+      _error = null;
+    });
+    final r = await widget.controller.inspectManualPath(raw);
+    if (!mounted) return;
+    Uint8List? bytes;
+    if (r != null && r.iconPng != null) {
+      // 图标文件很小；同步读出来，避免为了预览再等一轮真实文件 IO。
+      try {
+        final f = File(r.iconPng!);
+        if (f.existsSync()) bytes = f.readAsBytesSync();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _inspecting = false;
+      if (r == null) {
+        _candidate = null;
+        _pathHint = '没能从这个路径认出游戏。可以照常手动填写名称添加；只是不会绑定启动记录。';
+        _setIconPreview(null, null);
+      } else {
+        _candidate = r;
+        _app = null;
+        _previewIconRef = null;
+        _gameName.text = r.name;
+        _pathHint = '${r.recognized ? '已识别为「${r.name}」' : '已从程序信息读到名称「${r.name}」'}：${r.detail}';
+        _setIconPreview('图标来自这个程序', bytes);
+      }
+    });
+  }
+
+  Future<void> _browseProgram() async {
+    final p = await widget.controller.pickProgram();
+    if (p == null || !mounted) return;
+    _pathController.text = p;
+    await _inspectPath();
+  }
+
+  Future<void> _browseDirectory() async {
+    final p = await widget.controller.pickDirectory();
+    if (p == null || !mounted) return;
+    _pathController.text = p;
+    await _inspectPath();
+  }
+
+  /// Android：从全部已安装应用里挑一个（不管系统有没有把它标成「游戏」）。
+  Future<void> _pickInstalledApp() async {
+    final app = await showDialog<InstalledApp>(context: context, builder: (_) => InstalledAppsDialog(controller: widget.controller));
+    if (app == null || !mounted) return;
+    Uint8List? bytes;
+    if (app.iconPng != null && app.iconPng!.startsWith('b64:')) {
+      try {
+        bytes = base64Decode(app.iconPng!.substring(4));
+      } catch (_) {}
+    }
+    setState(() {
+      _app = app;
+      _candidate = null;
+      _previewIconRef = null;
+      _pathHint = null;
+      _pathController.clear();
+      _gameName.text = matchDictionaryByName(app.label)?.name ?? app.label;
+      _error = null;
+      _setIconPreview('图标来自已安装应用', bytes);
+    });
+  }
+
+  /// Android：从截图识别游戏名和图标。
+  Future<void> _pickFromScreenshot() async {
+    if (_pickingImage) return;
+    setState(() {
+      _pickingImage = true;
+      _error = null;
+    });
+    try {
+      final result = await showDialog<ScreenshotPickResult>(context: context, builder: (_) => ScreenshotMatchDialog(controller: widget.controller));
+      if (result == null || !mounted) return;
+      String? rel;
+      if (result.iconPng != null) {
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        rel = widget.controller.storeIconBytes('screenshot:$stamp:${result.name}', result.iconPng!);
+      }
+      setState(() {
+        _gameName.text = result.name;
+        _app = null;
+        _candidate = null;
+        _pathController.clear();
+        _pathHint = null;
+        _previewIconRef = rel;
+        _iconBytes = result.iconPng;
+        _iconSource = result.iconPng == null ? null : '图标来自截图';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '截图识别失败：$e');
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
+    }
+  }
+
+  Future<void> _saveNewGame() async {
     final c = widget.controller;
     final gname = _gameName.text.trim();
     if (gname.isEmpty) {
@@ -989,18 +1133,90 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
     try {
       final sn = _serverName.text.trim();
       final an = _accountName.text.trim();
-      final String gid;
-      if (sn.isEmpty) {
-        gid = c.addGame(gname, resetMinute: _newGameResetMinute); // 默认区服 + 主账号
-      } else {
-        gid = c.addGame(gname, resetMinute: _newGameResetMinute, withDefaultSetup: false);
-        c.addServerAndAccount(gid, sn, an);
-      }
-      widget.onCreated?.call(gid);
-      Navigator.of(context).pop();
+      final r = await c.addGameWithAttachments(
+        name: gname,
+        resetMinute: _newGameResetMinute,
+        serverName: sn,
+        accountName: an.isEmpty ? '主账号' : an,
+        candidate: _candidate,
+        app: _app,
+        iconRef: _previewIconRef,
+      );
+      widget.onCreated?.call(r.gameId);
+      if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      setState(() => _error = '保存失败：$e');
+      if (mounted) setState(() => _error = '保存失败：$e');
     }
+  }
+
+  Widget _buildNewGameHelpers(AppController c) {
+    final android = c.platform.isAndroid;
+    final windows = c.platform.isWindows;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (android) ...[
+        OutlinedButton.icon(
+          onPressed: _pickingImage ? null : _pickFromScreenshot,
+          icon: const Icon(Icons.image_search_rounded, size: 18),
+          label: Text(_pickingImage ? '正在识别截图…' : '从截图识别游戏（名称 + 图标）'),
+        ),
+        const SizedBox(height: 6),
+        const Text('上传一张游戏截图：离线读出游戏名，并从截图里裁一个方形图标。云游戏、字典里没收录的游戏都能用。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: _pickInstalledApp,
+            icon: const Icon(Icons.apps_rounded, size: 18),
+            label: Text(_app == null ? '选择本机已安装的应用…' : '已选应用：${_app!.label}（点此重选）'),
+          ),
+        ),
+        const SizedBox(height: 5),
+        const Text('有些游戏在系统里不算「游戏」。这里列出全部已安装应用，按名字搜一下就能选它。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+      ],
+      if (windows) ...[
+        const Text('用本机程序精准识别（可选）', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _pathController,
+          decoration: const InputDecoration(labelText: '游戏程序或安装目录的完整路径', hintText: r'例如 E:\Games\某游戏\game.exe'),
+          onSubmitted: (_) {
+            if (!_inspecting) _inspectPath();
+          },
+        ),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          OutlinedButton.icon(onPressed: _browseProgram, icon: const Icon(Icons.terminal_rounded, size: 17), label: const Text('浏览程序…'), style: _smallOutlined),
+          OutlinedButton.icon(onPressed: _browseDirectory, icon: const Icon(Icons.folder_open_rounded, size: 17), label: const Text('浏览目录…'), style: _smallOutlined),
+          TextButton.icon(onPressed: _inspecting ? null : _inspectPath, icon: const Icon(Icons.travel_explore_rounded, size: 17), label: Text(_inspecting ? '识别中…' : '识别这个路径')),
+        ]),
+        const SizedBox(height: 4),
+        const Text('指定 .exe 或安装目录后，会读出游戏名和图标并绑定启动记录；认不出也可以照常手动添加。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+        if (_pathHint != null) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: _candidate != null ? AppColors.greenSoft : AppColors.amberSoft, borderRadius: BorderRadius.circular(9)),
+            child: Text(_pathHint!, style: TextStyle(fontSize: 12, color: _candidate != null ? AppColors.green : AppColors.amber, height: 1.45)),
+          ),
+        ],
+      ],
+      if ((android || windows) && _iconBytes != null) ...[
+        const SizedBox(height: 10),
+        Row(children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 44,
+              height: 44,
+              color: AppColors.greenSoft,
+              child: Image.memory(_iconBytes!, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.sports_esports_rounded, size: 22, color: AppColors.green)),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(child: Text('已带上游戏图标${_iconSource == null ? '' : '（$_iconSource）'}', style: const TextStyle(fontSize: 12, color: AppColors.muted))),
+        ]),
+      ],
+    ]);
   }
 
   void _addServerAndAccount() {
@@ -1054,6 +1270,10 @@ class _GameSetupDialogState extends State<_GameSetupDialog> {
                   },
                 ),
               ]),
+              if (c.platform.isAndroid || c.platform.isWindows) ...[
+                const SizedBox(height: 12),
+                _buildNewGameHelpers(c),
+              ],
               const SizedBox(height: 12),
             ] else ...[
               const Text('一个游戏可以有多个区服；每个区服可以有多个账号。每日刷新时间属于每款游戏自己，点上面游戏一行右侧的时钟就能改；同一游戏的所有区服共用这个时间。', style: TextStyle(fontSize: 13, color: AppColors.muted, height: 1.55)),

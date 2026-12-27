@@ -213,7 +213,7 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
     } else if (c.platform.isAndroid) {
       explain = '开启后从系统「使用情况访问」读取游戏切到前台的时间，只保存在本机。还没授权时会跳到系统页面，由你亲手打开。';
     } else {
-      explain = '开启后每 ${c.platform.isWindows ? 5 : 20} 秒查看一次已纳入的游戏是否在运行，只保存在本机。它只说明「今天有启动」，不会替你确认领完。';
+          explain = '开启后每 ${c.platform.isWindows ? 5 : 20} 秒查看一次已纳入的游戏是否在运行，只保存在本机。它只说明「今天启动过」，不会替你确认领完。';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),

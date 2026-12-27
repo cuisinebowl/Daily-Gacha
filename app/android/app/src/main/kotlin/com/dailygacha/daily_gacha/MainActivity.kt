@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -15,16 +16,21 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.util.Base64
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.concurrent.thread
 
 /**
  * Android 端原生通道（不引入额外 Flutter 插件）：
  *  - daily_gacha/storage  ：应用私有目录
- *  - daily_gacha/platform ：已安装应用与图标、使用情况访问授权、启动事件
+ *  - daily_gacha/platform ：已安装应用与图标、使用情况访问授权、启动事件、
+ *                          系统图片选择、离线文字识别（ML Kit，端侧，不联网）
  *
  * 只读查询：不申请任何危险权限，不修改任何应用或系统设置。
  * 「使用情况访问」必须由用户在系统设置里亲手开启；我们只能检查并跳转。
@@ -32,6 +38,40 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     private val storageChannel = "daily_gacha/storage"
     private val platformChannel = "daily_gacha/platform"
+
+    /** 正在等系统图片选择器返回的调用；一次只允许一个。 */
+    private var pendingImageResult: MethodChannel.Result? = null
+
+    /**
+     * 系统图片选择器用 startActivityForResult 取回（FlutterActivity 不是 ComponentActivity，
+     * 没有 registerForActivityResult）。选中的图片复制到应用缓存目录，交给 Dart 读。
+     */
+    private val requestPickImage = 19763
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != requestPickImage) return
+        val result = pendingImageResult
+        pendingImageResult = null
+        if (result == null) return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val dir = File(cacheDir, "screenshots")
+            dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() }
+            val outFile = File(dir, "shot_${System.currentTimeMillis()}.img")
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("无法读取所选图片")
+            input.use { ins -> outFile.outputStream().use { outs -> ins.copyTo(outs) } }
+            result.success(outFile.absolutePath)
+        } catch (e: Exception) {
+            result.error("PICK_FAILED", e.message ?: e.javaClass.simpleName, null)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -57,6 +97,39 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "hasUsageAccess" -> result.success(hasUsageAccess())
+                    "listInstalledApps" -> {
+                        thread(name = "dg-list-apps") {
+                            try {
+                                val apps = scanInstalledApps()
+                                runOnUiThread { result.success(apps) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SCAN_FAILED", e.message ?: e.javaClass.simpleName, null) }
+                            }
+                        }
+                    }
+                    "pickImage" -> {
+                        if (pendingImageResult != null) {
+                            pendingImageResult?.success(null)
+                        }
+                        pendingImageResult = result
+                        try {
+                            val intent = Intent(Intent.ACTION_GET_CONTENT)
+                            intent.addCategory(Intent.CATEGORY_OPENABLE)
+                            intent.type = "image/*"
+                            startActivityForResult(Intent.createChooser(intent, "选择截图"), requestPickImage)
+                        } catch (e: Exception) {
+                            pendingImageResult = null
+                            result.error("PICK_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                    "recognizeText" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.error("OCR_FAILED", "缺少图片路径", null)
+                        } else {
+                            recognizeText(path, result)
+                        }
+                    }
                     "openUsageAccessSettings" -> {
                         openUsageAccessSettings()
                         result.success(null)
@@ -65,7 +138,8 @@ class MainActivity : FlutterActivity() {
                         try {
                             val since = call.argument<Number>("sinceMillis")?.toLong() ?: 0L
                             val until = call.argument<Number>("untilMillis")?.toLong() ?: System.currentTimeMillis()
-                            result.success(usageEvents(since, until))
+                            val allow = call.argument<List<String>>("packages")?.toSet()
+                            result.success(usageEvents(since, until, allow))
                         } catch (e: SecurityException) {
                             result.success(emptyList<Map<String, Any>>())
                         } catch (e: Exception) {
@@ -153,6 +227,65 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * 端侧离线文字识别（ML Kit 中文模型已随安装包内置）。
+     * 只把识别出的文字与行位置交给 Dart；图片本身不离开设备。
+     */
+    private fun recognizeText(path: String, result: MethodChannel.Result) {
+        val file = File(path)
+        if (!file.exists()) {
+            result.error("OCR_FAILED", "图片不存在", null)
+            return
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        val bitmap = try {
+            BitmapFactory.decodeFile(path)
+        } catch (e: Exception) {
+            null
+        }
+        if (bitmap == null) {
+            result.error("OCR_FAILED", "无法解码图片", null)
+            return
+        }
+        val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+        try {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            recognizer.process(image)
+                .addOnSuccessListener { text ->
+                    val lines = ArrayList<Map<String, Any>>()
+                    for (block in text.textBlocks) {
+                        for (line in block.lines) {
+                            val box = line.boundingBox ?: continue
+                            val m = HashMap<String, Any>()
+                            m["text"] = line.text
+                            m["left"] = box.left.toDouble()
+                            m["top"] = box.top.toDouble()
+                            m["right"] = box.right.toDouble()
+                            m["bottom"] = box.bottom.toDouble()
+                            lines.add(m)
+                        }
+                    }
+                    result.success(
+                        mapOf("imageWidth" to width, "imageHeight" to height, "lines" to lines)
+                    )
+                    recognizer.close()
+                    bitmap.recycle()
+                }
+                .addOnFailureListener { e ->
+                    result.error("OCR_FAILED", e.message ?: e.javaClass.simpleName, null)
+                    recognizer.close()
+                    bitmap.recycle()
+                }
+        } catch (e: Exception) {
+            recognizer.close()
+            bitmap.recycle()
+            result.error("OCR_FAILED", e.message ?: e.javaClass.simpleName, null)
+        }
+    }
+
     /** 打开系统「使用情况访问」列表，让用户自己找到本应用并开启。 */
     private fun openUsageAccessSettings() {
         try {
@@ -176,7 +309,7 @@ class MainActivity : FlutterActivity() {
      *   只有「前台应用发生变化」才产生一条事件，避免在游戏内点一次按钮就算成多次启动。
      * - 排除本应用与桌面/系统界面（包名不像是游戏启动的情况由调用方只关心绑定的包）。
      */
-    private fun usageEvents(since: Long, until: Long): List<Map<String, Any>> {
+    private fun usageEvents(since: Long, until: Long, allow: Set<String>?): List<Map<String, Any>> {
         val usm = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
         val events = usm.queryEvents(since, until) ?: return emptyList()
         val ev = UsageEvents.Event()
@@ -189,9 +322,12 @@ class MainActivity : FlutterActivity() {
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && type == UsageEvents.Event.ACTIVITY_RESUMED)
             if (!isForeground) continue
             val pkg = ev.packageName ?: continue
-            if (pkg == packageName) continue
+            // 先更新「当前前台包名」：本应用、桌面、其它应用都会把游戏挤出前台，
+            // 这样「游戏 → 本应用 → 游戏」才不会被误合并成同一次启动。
             if (pkg == lastForeground) continue
             lastForeground = pkg
+            if (pkg == packageName) continue
+            if (allow != null && !allow.contains(pkg)) continue
             val m = HashMap<String, Any>()
             m["packageName"] = pkg
             m["timestampMillis"] = ev.timeStamp
