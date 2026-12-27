@@ -21,12 +21,21 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Single instance (M4): when the app is hidden in the tray, launching the exe
   // again must not start a second copy. Notify the running window to show
   // itself, then exit quietly. The mutex is released when this process exits.
+  // Window title: "每日二游" written as \u escapes so this file stays pure ASCII
+  // (the RC and MSVC builds do not depend on the system code page).
+  constexpr wchar_t kAppTitle[] = L"\u6BCF\u65E5\u4E8C\u6E38";
+
   HANDLE single_instance_mutex =
       ::CreateMutexW(nullptr, TRUE, L"Local\\DailyGacha.SingleInstance.v1");
   if (single_instance_mutex != nullptr &&
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW",
-                                  L"daily_gacha");
+                                  kAppTitle);
+    // M2–M4 builds used the old title "daily_gacha"; still find them while an
+    // older version is running so an in-place upgrade can surface its window.
+    if (existing == nullptr) {
+      existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"daily_gacha");
+    }
     if (existing != nullptr) {
       ::PostMessageW(existing, kShowExistingInstanceMessage, 0, 0);
     }
@@ -56,7 +65,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project, start_hidden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"daily_gacha", origin, size)) {
+  if (!window.Create(kAppTitle, origin, size)) {
     if (single_instance_mutex != nullptr) {
       ::CloseHandle(single_instance_mutex);
     }

@@ -20,7 +20,7 @@ class AboutDialog extends StatelessWidget {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('当前版本 · M4 每日提醒、托盘与开机自启（在 M3-1 的基础上新增：默认关闭的每日提醒 —— Windows 托盘通知 / Android 系统通知；可设提醒时间与重复间隔；Windows 关闭窗口后隐藏到托盘继续计时，托盘图标左键打开、右键退出；可选登录后 --tray 静默开机自启；单实例。M3 设备同步与 M2-x 功能保持不变）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
+            const Text('当前版本 · M5 正式版 2.0.0（在 M4 的基础上新增：正式应用图标 —— 墨绿底、奶油色铃铛与琥珀色勾徽章；Android 发布包用专属发布密钥签名，提供按 CPU 架构拆分的安装包与通用安装包；Windows 提供安装程序与绿色压缩包。M4 每日提醒/托盘/开机自启、M3 设备同步与 M2-x 功能保持不变）', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green)),
             const SizedBox(height: 8),
             const Text('这是一个自用工具：手动或自动发现游戏，添加区服与账号，每天亲手确认一次「每日奖励已领完」。不需要登录；平时完全离线可用。设备同步默认关闭，只有你手动开启并配对后才会在局域网内直连合并。', style: TextStyle(fontSize: 13.5, height: 1.65)),
             const SizedBox(height: 14),
@@ -30,6 +30,7 @@ class AboutDialog extends StatelessWidget {
             const _AboutItem(icon: Icons.notifications_active_outlined, text: '已具备（M4，默认关闭）：在「设置 → 每日提醒」打开开关并设时间后，每天按当时还没确认的账号发一条汇总通知（Windows 托盘气泡 / Android 系统通知）；可选不重复或每 15 / 30 / 60 分钟重复（只在当天内），可以试发。Android 13+ 需要允许通知；没有精确闹钟权限时系统可能推迟几分钟；若排程跨天且应用长期没运行，会用不点名账号的兜底提醒。提醒只读清单，不会替你确认。'),
             const _AboutItem(icon: Icons.schedule_outlined, text: '尚未具备：云端/跨网络同步（M3 只做局域网直连）、Windows 完全退出后的提醒与启动记录采集、勿扰时段。Android 真机上的通知到达率与厂商省电策略尚未验证。'),
             const _AboutItem(icon: Icons.sync_rounded, text: '已具备（M3，默认关闭）：在主导航的「设备同步」页开启后，同一 Wi-Fi / 热点下的设备用 6 位一次性配对码互相配对；每约 20 秒自动双向同步，也可手动「立即同步」。同步游戏、区服、账号、每日确认与撤回、补记、删除记录、游戏启动记录和游戏图标；本机的路径/包名绑定、启动跟踪开关与设备设置不同步。同一账号同一天的确认/撤回、同字段的修改按操作时钟最大者胜出；启动记录取并集；删除优先。只在应用打开且开关开启时进行，局域网明文传输（未加密，不要连公共 Wi-Fi），不做跨网络穿透。'),
+            const _AboutItem(icon: Icons.verified_outlined, text: 'M5 正式版：统一了 Windows 与 Android 的品牌图标。Windows 安装程序为当前用户安装（不需要管理员），可选是否创建桌面快捷方式，卸载不会删除 %APPDATA%\\DailyGacha 里的记录；绿色压缩包解压即用。Android 安装包用发布密钥签名，未做应用商店上架，侧载安装即可。'),
             const SizedBox(height: 10),
             const Text('数据位置', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),

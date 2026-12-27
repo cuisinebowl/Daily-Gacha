@@ -1,3 +1,4 @@
 .tools/
 .dart_tool/
 build/
+dist/
