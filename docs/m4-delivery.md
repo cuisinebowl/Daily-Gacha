@@ -169,7 +169,7 @@
 - **实现提交**：`395d0300d1eb4967bf92df89888013923da4fb85`（`395d030`），`feat(app): M4 每日提醒、托盘常驻与开机自启`；19 个文件，+2098 / −16；父提交 `3a29eb4`（M3-1 文档归档）。
 - **标签**：`v1.9-m4-reminders` 指向 `395d030`；上一标签 `v1.8-m3-1-nav-status` 指向 `3ddb5e4` 不变。
 - **DSH 手动快照**：`20261227-131921-7a6e`，原因「M4 交付存档：每日提醒、托盘常驻与开机自启（实现提交 395d030）」，tags `daily-gacha`、`v1.9-m4-reminders`，6 个文件。
-- **文档提交**：`docs: M4 交付说明与决策记录（每日提醒 · 托盘常驻 · 开机自启）`（见 `git log -- docs/m4-delivery.md` 最新一条）；其后一条 `docs: record M4 archive commit and snapshot` 只补记本段。
+- **文档提交**：`eaddce9`，`docs: M4 交付说明与决策记录（每日提醒 · 托盘常驻 · 开机自启）`；其后一条 `docs: record M4 archive commit and snapshot` 只补记本段。
 - **APK**：`C:\Users\ASUS\Desktop\DailyGacha-M4-release.apk`（56,936,253 字节，SHA-256 `ce04b9733dee3138513cb88d7c6eb8a69a429f011544975162773cf512f3bfe2`，与构建产物一致）；桌面保留 `DailyGacha-M3-1-release.apk`、`DailyGacha-M3-release.apk`、`DailyGacha-M2-4-release.apk`。
 - **Windows 可执行文件**：`app\build\windows\x64\runner\Release\daily_gacha.exe`（整个 Release 目录可拷走运行；当前构建含 `--tray` 修复）。
 - **回滚**：代码 `git checkout v1.8-m3-1-nav-status -- app/` 可回到 M3-1（会丢掉 M4）。数据库仍 v4，无需迁移；旧版本会忽略多出来的 `notify_*` / `autostart_*` 设置键。**若开过开机自启，先关掉或手动删 HKCU Run 的 `DailyGacha` 值**，否则登录时仍会带 `--tray` 启动（旧版不识别该参数）。DSH 手动快照只保存配置/插件状态，不含应用代码与数据库。
@@ -183,4 +183,4 @@
 
 ---
 
-文档提交：见 `git log -- docs/m4-delivery.md` 最新一条；归档补记见倒数第二条。
+文档提交：`eaddce9`；归档补记见其后一条只更新本段的提交。
