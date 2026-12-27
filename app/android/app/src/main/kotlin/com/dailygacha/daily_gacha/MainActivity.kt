@@ -3,6 +3,7 @@ package com.dailygacha.daily_gacha
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -43,6 +44,10 @@ class MainActivity : FlutterActivity() {
      * 没有 registerForActivityResult）。选中的图片复制到应用缓存目录，交给 Dart 读。
      */
     private val requestPickImage = 19763
+
+    /** M4 每日提醒：Android 13+ 的通知权限请求；一次只允许一个。 */
+    private val requestNotificationPermission = 19764
+    private var pendingNotificationResult: MethodChannel.Result? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -134,9 +139,78 @@ class MainActivity : FlutterActivity() {
                             result.error("USAGE_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
+                    // ---- M4 每日提醒 + 通知（不联网；只发本应用自己的本地通知）----
+                    "notificationPermissionGranted" -> {
+                        result.success(ReminderScheduler.canPostNotifications(this))
+                    }
+                    "requestNotificationPermission" -> {
+                        requestNotificationPermission(result)
+                    }
+                    "openNotificationSettings" -> {
+                        ReminderScheduler.openNotificationSettings(this)
+                        result.success(null)
+                    }
+                    "showNotification" -> {
+                        val title = call.argument<String>("title") ?: ""
+                        val body = call.argument<String>("body") ?: ""
+                        result.success(ReminderScheduler.postNotification(this, title, body))
+                    }
+                    "syncReminderSchedule" -> {
+                        try {
+                            val enabled = call.argument<Boolean>("enabled") ?: false
+                            val minute = call.argument<Number>("minute")?.toInt() ?: (21 * 60)
+                            val repeat = call.argument<Number>("repeatMinutes")?.toInt() ?: 0
+                            val todayKey = call.argument<String>("todayKey") ?: ""
+                            val todayPending = call.argument<Boolean>("todayPending") ?: false
+                            val todayTitle = call.argument<String>("todayTitle") ?: ""
+                            val todayBody = call.argument<String>("todayBody") ?: ""
+                            val allTitle = call.argument<String>("allTitle") ?: ""
+                            val allBody = call.argument<String>("allBody") ?: ""
+                            ReminderScheduler.syncSchedule(
+                                applicationContext, enabled, minute, repeat, todayKey,
+                                todayPending, todayTitle, todayBody, allTitle, allBody
+                            )
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("REMINDER_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** 请求 Android 13+ 的通知权限；低版本直接返回通知是否可用。 */
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(ReminderScheduler.canPostNotifications(this))
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        pendingNotificationResult?.success(false)
+        pendingNotificationResult = result
+        try {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestNotificationPermission)
+        } catch (e: Exception) {
+            pendingNotificationResult = null
+            result.success(false)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != requestNotificationPermission) return
+        val result = pendingNotificationResult
+        pendingNotificationResult = null
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        result?.success(granted)
     }
 
     /** 有启动入口（桌面可见）的应用：返回包名、显示名、图标 PNG 的 base64。 */

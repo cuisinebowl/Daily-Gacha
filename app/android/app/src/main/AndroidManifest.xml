@@ -6,6 +6,10 @@
         tools:ignore="ProtectedPermissions" />
     <!-- M3 设备同步：只在用户手动开启后监听局域网端口、和亲手配对过的设备直连（HttpServer/HttpClient）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- M4 每日提醒：Android 13+ 发本地通知需要用户授权；提醒默认关闭，开启时才请求。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- M4 每日提醒：系统重启后重新排闹钟（AlarmManager 的排程在重启时会被清掉）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:label="每日二游"
         android:name="${applicationName}"
@@ -33,6 +37,20 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- M4 每日提醒：自己排的 AlarmManager 闹钟到点后发本地通知（不导出，只接收本应用的 action）。 -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+        <!-- M4 每日提醒：重启/应用升级后按已保存的设置恢复下一个提醒槽位。 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

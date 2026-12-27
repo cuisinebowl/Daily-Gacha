@@ -1,7 +1,9 @@
 import 'package:flutter/services.dart';
 
+import '../core/reminder.dart';
 import '../discovery/game_dictionary.dart';
 import 'platform_models.dart';
+import 'reminder_platform.dart';
 import 'platform_services.dart';
 
 /// Android 平台能力：通过 MethodChannel `daily_gacha/platform` 调 MainActivity 的原生实现。
@@ -9,7 +11,7 @@ import 'platform_services.dart';
 /// - 使用情况访问（UsageStatsManager）：只用于判断「今天有没有启动过」，
 ///   需要用户在系统设置里为它开启「使用情况访问」权限。
 /// - 图片选择：给游戏换自定义图标时用系统图片选择器。
-class AndroidPlatformServices implements PlatformServices {
+class AndroidPlatformServices implements PlatformServices, ReminderPlatform {
   const AndroidPlatformServices();
 
   static const MethodChannel _channel = MethodChannel('daily_gacha/platform');
@@ -156,4 +158,68 @@ class AndroidPlatformServices implements PlatformServices {
       return null;
     }
   }
+
+  // ------------------------------------------------------------------ 每日提醒（M4）
+  //
+  // Android 的到点提醒不靠 Dart 计时器：Dart 只把「今天还有哪些账号没确认」和设置
+  // 通过 syncReminderSchedule 交给原生 AlarmManager；由系统的广播唤醒发通知。
+  // 所以应用被划掉后仍能按最近一次排程提醒（当天状态以最近一次刷新为准）。
+
+  @override
+  bool get supportsNotifications => true;
+  @override
+  bool get usesInAppReminderTimer => false;
+  @override
+  bool get supportsAutoStart => false;
+  @override
+  bool get supportsNotificationPermission => true;
+
+  @override
+  Future<bool> notificationPermissionGranted() async {
+    try {
+      return await _channel.invokeMethod<bool>('notificationPermissionGranted') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('requestNotificationPermission') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> openNotificationSettings() async {
+    try {
+      await _channel.invokeMethod<void>('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> showNotification({required String title, required String body}) async {
+    try {
+      return await _channel.invokeMethod<bool>('showNotification', {'title': title, 'body': body}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> syncReminderSchedule(ReminderSchedule schedule) async {
+    try {
+      await _channel.invokeMethod<bool>('syncReminderSchedule', schedule.toMap());
+    } catch (_) {
+      // 原生侧没有这个方法（旧版本/测试环境）：忽略，Dart 侧仍有状态与提示。
+    }
+  }
+
+  @override
+  Future<bool> setCloseToTray(bool enabled) async => false;
+
+  @override
+  Future<bool> setAutoStart(bool enabled) async => false;
 }

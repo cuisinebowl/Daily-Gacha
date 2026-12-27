@@ -10,13 +10,16 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/reminder.dart';
 import '../discovery/game_dictionary.dart';
 import 'platform_models.dart';
+import 'reminder_platform.dart';
 import 'platform_services.dart';
 
-class WindowsPlatformServices implements PlatformServices {
+class WindowsPlatformServices implements PlatformServices, ReminderPlatform {
   final String dataDir;
 
   WindowsPlatformServices({required this.dataDir});
@@ -353,6 +356,78 @@ try {
   // 应用清单选择是 Android 的能力；Windows 用「指定程序/目录路径」。图片选择两边都用系统文件选择器。
   @override
   Future<List<InstalledApp>> listInstalledApps() async => const [];
+
+  // ------------------------------------------------------------------ 提醒 / 托盘（M4）
+  //
+  // 托盘图标、关闭窗口隐藏到托盘、托盘气泡通知都在 runner（C++）里用 Win32 API 实现，
+  // Dart 侧通过 MethodChannel 调它；这里不依赖任何 Flutter 插件。
+  static const MethodChannel _desktopChannel = MethodChannel('daily_gacha/desktop');
+
+  @override
+  bool get supportsNotifications => true;
+  @override
+  bool get usesInAppReminderTimer => true;
+  @override
+  bool get supportsAutoStart => true;
+  @override
+  bool get supportsNotificationPermission => false;
+
+  @override
+  Future<bool> notificationPermissionGranted() async => true;
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  Future<void> openNotificationSettings() async {}
+
+  @override
+  Future<bool> showNotification({required String title, required String body}) async {
+    try {
+      final ok = await _desktopChannel.invokeMethod<bool>('showNotification', {
+        'title': title,
+        'body': body,
+      });
+      return ok ?? false;
+    } catch (_) {
+      // 旧窗口 / 宿主没有这个通道：返回失败，由控制器记下错误提示，不崩溃。
+      return false;
+    }
+  }
+
+  @override
+  Future<void> syncReminderSchedule(ReminderSchedule schedule) async {
+    // Windows 的定时与气泡都在应用进程内完成，原生侧不需要排程。
+  }
+
+  @override
+  Future<bool> setCloseToTray(bool enabled) async {
+    try {
+      final ok = await _desktopChannel.invokeMethod<bool>('setCloseToTray', {'enabled': enabled});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> setAutoStart(bool enabled) async {
+    const runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+    try {
+      if (enabled) {
+        final exe = Platform.resolvedExecutable;
+        final r = await Process.run('reg', [
+          'add', runKey, '/v', 'DailyGacha', '/t', 'REG_SZ', '/d', '"$exe" --tray', '/f',
+        ]);
+        return r.exitCode == 0;
+      }
+      final r = await Process.run('reg', ['delete', runKey, '/v', 'DailyGacha', '/f']);
+      // 值本来就不存在（退出码 1）也算已经是关闭状态。
+      return r.exitCode == 0 || r.exitCode == 1;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // ------------------------------------------------------------------ 系统清单
 

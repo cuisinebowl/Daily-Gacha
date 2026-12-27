@@ -64,9 +64,6 @@ DateTime? parseDayKey(String? value) {
 /// 每款游戏各自保存自己的刷新时间，不再有「全局统一修改」。
 const int defaultResetMinute = 4 * 60;
 
-/// 提醒建议默认时间（首日）：21:00，功能默认关闭。
-const int defaultReminderMinute = 21 * 60;
-
 /// 某个游戏在指定时刻生效的生效重置时刻——仅供展示。
 /// 真正的日界线已经固化在每条操作里，不重新归日。
 String formatMinute(int minuteOfDay) {

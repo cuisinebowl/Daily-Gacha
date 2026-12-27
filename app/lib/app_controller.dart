@@ -6,11 +6,13 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import 'core/calendar.dart';
+import 'core/reminder.dart';
 import 'core/vectors.dart';
 import 'data/local_store.dart';
 import 'discovery/game_dictionary.dart';
 import 'platform/platform_models.dart';
 import 'platform/platform_services.dart';
+import 'platform/reminder_platform.dart';
 import 'sync/sync_engine.dart';
 import 'sync/sync_models.dart';
 import 'sync/sync_repository.dart';
@@ -86,6 +88,18 @@ class AppController extends ChangeNotifier {
   Future<int>? _inflightLaunchCollect;
   String? lastMessage;
 
+  // ---------- 每日提醒（M4） ----------
+  Timer? _reminderTimer;
+  bool _reminderCheckRunning = false;
+  bool _reminderSyncQueued = false;
+  String? _lastScheduleSignature;
+  bool? _notificationPermission;
+  bool _autoStartRegistered = false;
+  bool? _lastCloseToTraySent;
+
+  /// 设置页「每日提醒」卡片上显示的一句状态/失败原因（成功提示或试发结果）。
+  String? reminderNotice;
+
   // ---------- 多设备同步（M3） ----------
   SyncEngine? _syncEngine;
   Future<void>? _syncStarting;
@@ -123,6 +137,10 @@ class AppController extends ChangeNotifier {
     }
     if (platform.isAndroid) unawaited(refreshUsageAccess());
     if (syncEnabled) unawaited(_startSyncIfNeeded());
+    if (platform.isAndroid) unawaited(refreshNotificationPermission());
+    if (platform.isAndroid) unawaited(_pushReminderSchedule(force: true));
+    if (platform.isWindows) unawaited(_applyDesktopShellOptions());
+    _ensureReminderTimer();
   }
 
   @override
@@ -130,6 +148,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _ticker?.cancel();
     _launchTimer?.cancel();
+    _reminderTimer?.cancel();
     final engine = _syncEngine;
     _syncEngine = null;
     if (engine != null) unawaited(engine.stop());
@@ -503,6 +522,7 @@ class AppController extends ChangeNotifier {
       _launchTimer?.cancel();
       _launchTimer = null;
     }
+    await _applyDesktopShellOptions();
     notifyListeners();
   }
 
@@ -518,12 +538,16 @@ class AppController extends ChangeNotifier {
 
   /// 从后台回到前台时调用：重新看权限，并立刻补采一次（Android 靠这里接上期间的启动）。
   Future<void> onAppResumed() async {
-    if (platform.isAndroid) await refreshUsageAccess();
+    if (platform.isAndroid) {
+      await refreshUsageAccess();
+      await refreshNotificationPermission();
+    }
     if (trackingEnabled) await collectLaunchesNow();
     if (syncEnabled) {
       await _startSyncIfNeeded();
       await syncAllNow();
     }
+    _ensureReminderTimer();
   }
 
   /// 立刻采集一次启动事实，返回本次新增的条数。未开启跟踪、平台不支持或正在采集时：
@@ -1011,6 +1035,301 @@ class AppController extends ChangeNotifier {
   void unpairDevice(String deviceId) {
     removeSyncPeer(store, deviceId);
     notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // Android：内容/状态一变就（合并到微任务里）把最新排程交给原生重新排。
+    // Windows 不需要原生排程，这里直接跳过。
+    if (!_disposed) _scheduleReminderSyncIfNeeded();
+  }
+
+  // ---------- 每日提醒（M4） ----------
+  //
+  // 默认关闭；只有用户亲手打开并设置时间后才提醒。提醒内容只读「今日未确认」，
+  // 绝不自动改任何确认状态。Windows：应用内计时器 + 托盘气泡（应用退出后提醒停止）；
+  // Android：把当天待确认文案与设置交给系统 AlarmManager（进程被划掉后仍按最近一次排程提醒）。
+
+  ReminderPlatform? get reminderPlatform =>
+      platform is ReminderPlatform ? platform as ReminderPlatform : null;
+
+  /// 当前平台能否弹系统通知（Windows / Android 为 true；测试用的 Noop 为 false）。
+  bool get reminderSupported => reminderPlatform?.supportsNotifications ?? false;
+
+  /// 主动提醒总开关（默认关；未开启时既不弹通知，Android 也不会排系统闹钟）。
+  bool get reminderEnabled => store.setting('notify_enabled') == '1';
+
+  /// 每日提醒时间（分钟数，0–1439）；默认 21:00。
+  int get reminderMinute =>
+      normalizeReminderMinute(int.tryParse(store.setting('notify_minute'))) ?? defaultReminderMinute;
+
+  /// 重复间隔（分钟，0 = 当天只提醒一次）；默认不重复。
+  int get reminderRepeatMinutes => normalizeReminderRepeat(int.tryParse(store.setting('notify_repeat_min')));
+
+  /// true = Android：到点通知由原生 AlarmManager 负责；false = Windows 或测试。
+  bool get reminderUsesNativeSchedule => reminderPlatform != null && !reminderPlatform!.usesInAppReminderTimer;
+
+  /// Android 通知权限；其它平台或尚未检查时为 null。
+  bool? get notificationPermissionGranted => _notificationPermission;
+
+  bool get autostartSupported => reminderPlatform?.supportsAutoStart ?? false;
+
+  /// Windows 开机自启开关（默认关；写入 HKCU Run 后带 --tray 静默启动）。
+  bool get autostartEnabled => store.setting('autostart_enabled') == '1';
+
+  /// Windows 关闭窗口时是否隐藏到托盘继续运行（提醒或启动记录任一开启就需要常驻）。
+  bool get desktopCloseToTrayActive => platform.isWindows && (reminderEnabled || trackingEnabled);
+
+  /// 今天还没确认的账号（按首页的游戏/区服/账号顺序）。只读，不写库。
+  List<ReminderPending> reminderPending() {
+    final out = <ReminderPending>[];
+    for (final g in games) {
+      for (final s in g.servers) {
+        for (final a in s.accounts) {
+          if (!viewFor(g, a).done) {
+            out.add(ReminderPending(
+              gameId: g.id,
+              gameName: g.name,
+              accountId: a.id,
+              accountName: a.name,
+            ));
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 生成一份最新排程（Android 原生 / 设置页预览用）。[ReminderSchedule.enabled] 为 false
+  /// 时原生必须取消已排的闹钟。
+  ReminderSchedule buildReminderSchedule() {
+    final pending = reminderPending();
+    final today = todayReminderContent(pending);
+    final fallback = fallbackReminderContent();
+    return ReminderSchedule(
+      enabled: reminderEnabled,
+      minute: reminderMinute,
+      repeatMinutes: reminderRepeatMinutes,
+      todayKey: dayKey(now),
+      todayPending: pending.isNotEmpty,
+      todayTitle: today.title,
+      todayBody: today.body,
+      allTitle: fallback.title,
+      allBody: fallback.body,
+    );
+  }
+
+  /// 设置页「下次提醒」预览用；未开启时返回 null。
+  DateTime? nextReminderPreview() {
+    if (!reminderEnabled) return null;
+    return nextReminderSlot(now, reminderMinute, reminderRepeatMinutes,
+        todayPending: reminderPending().isNotEmpty);
+  }
+
+  /// 确保 Windows 的应用内提醒计时器与开关一致；Android 这里什么也不做。
+  void _ensureReminderTimer() {
+    final p = reminderPlatform;
+    if (p == null || !p.usesInAppReminderTimer) return;
+    if (!reminderEnabled) {
+      _reminderTimer?.cancel();
+      _reminderTimer = null;
+      return;
+    }
+    _reminderTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => unawaited(_checkDueReminder()));
+    unawaited(_checkDueReminder());
+  }
+
+  /// Windows：每 10 秒看一次「最近一个提醒槽位」是否到点且还没处理过。
+  Future<void> _checkDueReminder() async {
+    if (_disposed || _reminderCheckRunning) return;
+    final p = reminderPlatform;
+    if (p == null || !p.usesInAppReminderTimer || !reminderEnabled) return;
+    _reminderCheckRunning = true;
+    try {
+      final n = now;
+      final slot = latestReminderSlot(n, reminderMinute, reminderRepeatMinutes);
+      if (slot == null) return;
+      final key = reminderSlotKey(slot);
+      if (store.setting('notify_last_slot') == key) return;
+      // 应用当时没在运行而错过的槽位不补发：只把这个槽位记为已处理。
+      if (n.difference(slot) > const Duration(minutes: 2)) {
+        store.setSetting('notify_last_slot', key);
+        return;
+      }
+      store.setSetting('notify_last_slot', key);
+      final pending = reminderPending();
+      if (pending.isEmpty) return; // 今天的都确认完了：到点静默跳过
+      final content = todayReminderContent(pending);
+      bool ok;
+      try {
+        ok = await p.showNotification(title: content.title, body: content.body);
+      } catch (_) {
+        ok = false;
+      }
+      if (!ok && !_disposed) {
+        reminderNotice = '到了提醒时间，但系统没有接受通知（Windows 需要托盘图标就绪）。';
+        notifyListeners();
+      }
+    } finally {
+      _reminderCheckRunning = false;
+    }
+  }
+
+  /// 把排程合并到微任务里推给 Android 原生；内容没变不会重复跨平台调用。
+  void _scheduleReminderSyncIfNeeded() {
+    final p = reminderPlatform;
+    if (p == null || p.usesInAppReminderTimer || _disposed) return;
+    if (_reminderSyncQueued) return;
+    _reminderSyncQueued = true;
+    scheduleMicrotask(() {
+      _reminderSyncQueued = false;
+      unawaited(_pushReminderSchedule());
+    });
+  }
+
+  Future<void> _pushReminderSchedule({bool force = false}) async {
+    final p = reminderPlatform;
+    if (p == null || p.usesInAppReminderTimer || _disposed) return;
+    final schedule = buildReminderSchedule();
+    if (!force && schedule.signature == _lastScheduleSignature) return;
+    _lastScheduleSignature = schedule.signature;
+    try {
+      await p.syncReminderSchedule(schedule);
+    } catch (_) {}
+  }
+
+  /// 用户亲手打开/关闭每日提醒。打开时在 Android 上会请求系统通知权限。
+  Future<void> setReminderEnabled(bool enabled) async {
+    store.setSetting('notify_enabled', enabled ? '1' : '0');
+    reminderNotice = null;
+    final p = reminderPlatform;
+    if (enabled && p != null && p.supportsNotificationPermission) {
+      var granted = await p.notificationPermissionGranted();
+      if (!granted) granted = await p.requestNotificationPermission();
+      _notificationPermission = granted;
+      if (!granted) reminderNotice = '系统通知权限还没打开：请允许每日二游发送通知，否则到点提醒可能不会出现。';
+    }
+    await _applyDesktopShellOptions();
+    await _pushReminderSchedule(force: true);
+    _ensureReminderTimer();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 修改每日提醒时间（0–1439 分钟）。
+  Future<void> setReminderMinute(int minute) async {
+    final clean = normalizeReminderMinute(minute);
+    if (clean == null) return;
+    store.setSetting('notify_minute', '$clean');
+    reminderNotice = null;
+    await _pushReminderSchedule(force: true);
+    _ensureReminderTimer();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 修改重复间隔（0 = 不重复；15 / 30 / 60 分钟为一组选项）。
+  Future<void> setReminderRepeatMinutes(int minutes) async {
+    final clean = normalizeReminderRepeat(minutes);
+    store.setSetting('notify_repeat_min', '$clean');
+    reminderNotice = null;
+    await _pushReminderSchedule(force: true);
+    _ensureReminderTimer();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 重新读取 Android 通知权限状态（从系统设置返回时调用）。
+  Future<void> refreshNotificationPermission() async {
+    final p = reminderPlatform;
+    if (p == null || !p.supportsNotificationPermission) {
+      _notificationPermission = null;
+      return;
+    }
+    final v = await p.notificationPermissionGranted();
+    final changed = v != _notificationPermission;
+    _notificationPermission = v;
+    if (changed && !_disposed) notifyListeners();
+  }
+
+  /// Android：在应用内向系统申请通知权限（Android 13+ 的系统弹窗）。
+  Future<void> requestReminderPermission() async {
+    final p = reminderPlatform;
+    if (p == null || !p.supportsNotificationPermission) return;
+    final v = await p.requestNotificationPermission();
+    _notificationPermission = v;
+    reminderNotice = v ? null : '通知权限还没打开：可以在系统设置里允许每日二游发送通知。';
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> openReminderNotificationSettings() async {
+    try {
+      await reminderPlatform?.openNotificationSettings();
+    } catch (_) {}
+  }
+
+  /// 立刻试发一条系统通知（Windows 托盘气泡 / Android 通知栏）。需要先打开提醒开关。
+  Future<bool> sendTestNotification() async {
+    final p = reminderPlatform;
+    if (p == null || !p.supportsNotifications) {
+      reminderNotice = '当前平台不支持系统通知。';
+      if (!_disposed) notifyListeners();
+      return false;
+    }
+    if (!reminderEnabled) {
+      reminderNotice = '请先打开「每日提醒」开关，再试发通知。';
+      if (!_disposed) notifyListeners();
+      return false;
+    }
+    final pending = reminderPending();
+    final content = pending.isEmpty ? fallbackReminderContent() : todayReminderContent(pending);
+    bool ok;
+    try {
+      ok = await p.showNotification(title: '【测试】${content.title}', body: content.body);
+    } catch (_) {
+      ok = false;
+    }
+    reminderNotice = ok ? '测试通知已发出：请看托盘通知 / 通知栏。' : '系统没有接受通知：请检查通知权限（Windows 需要托盘图标就绪）。';
+    if (!_disposed) notifyListeners();
+    return ok;
+  }
+
+  /// Windows：把「关闭窗口是否隐藏到托盘」同步给 runner；并把已开启的开机自启重写为当前 exe 路径。
+  Future<void> _applyDesktopShellOptions() async {
+    final p = reminderPlatform;
+    if (p == null || !platform.isWindows) return;
+    final want = desktopCloseToTrayActive;
+    if (_lastCloseToTraySent != want) {
+      try {
+        final ok = await p.setCloseToTray(want);
+        if (ok) _lastCloseToTraySent = want;
+      } catch (_) {}
+    }
+    if (autostartEnabled && !_autoStartRegistered && p.supportsAutoStart) {
+      try {
+        _autoStartRegistered = await p.setAutoStart(true);
+      } catch (_) {
+        _autoStartRegistered = false;
+      }
+    }
+  }
+
+  /// Windows：打开/关闭开机自启（登录后 `daily_gacha.exe --tray` 静默到托盘）。
+  Future<void> setAutoStartEnabled(bool enabled) async {
+    final p = reminderPlatform;
+    if (p == null || !p.supportsAutoStart) return;
+    bool ok;
+    try {
+      ok = await p.setAutoStart(enabled);
+    } catch (_) {
+      ok = false;
+    }
+    if (ok) {
+      store.setSetting('autostart_enabled', enabled ? '1' : '0');
+      _autoStartRegistered = enabled;
+      reminderNotice = enabled ? '已设为开机自启：登录 Windows 后会在托盘静默启动。' : '已关闭开机自启。';
+    } else {
+      reminderNotice = '修改开机自启失败：系统没有接受对注册表的写入。';
+    }
+    if (!_disposed) notifyListeners();
   }
 }
 
