@@ -874,6 +874,9 @@ class AppController extends ChangeNotifier {
   List<SyncPeerRow> get syncPeers => listSyncPeers(store);
   String get syncPlatform => Platform.isAndroid ? 'android' : (Platform.isWindows ? 'windows' : Platform.operatingSystem);
 
+  /// 最近有真实同步往来的已配对设备数（左下角「已连接 N 台设备」用）。
+  int get syncConnectedDeviceCount => _syncEngine?.activePeerIds.length ?? 0;
+
   /// 这台设备给别的设备看的名字（可在同步页修改）。
   String get deviceName {
     final v = store.setting('device_name').trim();

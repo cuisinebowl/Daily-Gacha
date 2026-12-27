@@ -20,6 +20,10 @@ const String syncDiscoveryMagic = 'daily_gacha_sync';
 /// 已开启同步时，多久自动和已配对设备同步一轮。
 const int syncPollSeconds = 20;
 
+/// 最近这段时间内有过一次真实同步往来的已配对设备，界面上算作「已连接」。
+/// 自动同步约每 20 秒一轮，所以对方关掉应用后，最迟约一分钟内会回到「暂无设备连接」。
+const Duration syncActiveWindow = Duration(seconds: 45);
+
 /// 一张参与同步的表：列白名单 + 主键。顺序即导入顺序（被引用的实体在前）。
 class SyncTableSpec {
   final String name;

@@ -48,6 +48,8 @@ class SyncEngine {
   PairingInvite? _invite;
   int _inviteFailures = 0;
   final Map<String, _NearbyEntry> _nearby = {};
+  /// deviceId → 最近一次有实际同步往来的本机时间（用于界面显示「已连接 N 台设备」）。
+  final Map<String, DateTime> _peerActivity = {};
   final Random _random = Random.secure();
 
   SyncEngine({
@@ -71,6 +73,23 @@ class SyncEngine {
   int? get port => _server?.port;
   String? get startError => _startError;
   PairingInvite? get invite => _invite;
+
+  /// 最近 [syncActiveWindow] 内有过真实同步往来的已配对设备（只算已配对设备）。
+  Set<String> get activePeerIds {
+    final cutoff = DateTime.now().subtract(syncActiveWindow);
+    _peerActivity.removeWhere((_, at) => at.isBefore(cutoff));
+    return _peerActivity.keys.toSet();
+  }
+
+  /// 记一次「对方刚刚和我们同步过」；从无到有时通知界面刷新。
+  void _markPeerActive(String deviceId) {
+    final now = DateTime.now();
+    final cutoff = now.subtract(syncActiveWindow);
+    _peerActivity.removeWhere((_, at) => at.isBefore(cutoff));
+    final wasActive = _peerActivity.containsKey(deviceId);
+    _peerActivity[deviceId] = now;
+    if (!wasActive) onChanged();
+  }
 
   SyncDeviceInfo get deviceInfo => SyncDeviceInfo(deviceId: store.deviceId, name: deviceName(), platform: platform);
 
@@ -122,6 +141,7 @@ class SyncEngine {
     _beacon?.cancel();
     _beacon = null;
     _nearby.clear();
+    _peerActivity.clear();
     _invite = null;
     _inviteFailures = 0;
     final udp = _udp;
@@ -311,6 +331,7 @@ class SyncEngine {
 
   void removePeer(String deviceId) {
     removeSyncPeer(store, deviceId);
+    _peerActivity.remove(deviceId);
     onChanged();
   }
 
@@ -404,6 +425,7 @@ class SyncEngine {
           ? '已是最新'
           : '收 $received 行 · 发 $sent 行${iconsStored + iconsSent > 0 ? ' · 图标 ${iconsStored + iconsSent}' : ''}';
       recordSyncPeerResult(store, peer.deviceId, ok: true, message: msg, at: DateTime.now());
+      _markPeerActive(peer.deviceId);
       onChanged();
       return SyncRoundResult(
         peerDeviceId: peer.deviceId,
@@ -470,6 +492,7 @@ class SyncEngine {
         }
         final out = path == '/api/v1/sync' ? _handleSync(body) : _handlePush(body);
         _respond(res, 200, out);
+        _markPeerActive(peer.deviceId);
         if (path == '/api/v1/push') onChanged();
         return;
       }

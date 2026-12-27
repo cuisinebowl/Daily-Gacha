@@ -311,6 +311,9 @@ void main() {
       expect(eb.running, isTrue);
       expect(ea.port, isNotNull);
       expect(eb.port, isNotNull);
+      // 才开始监听、还没有任何同步往来：两台都不算有设备连接。
+      expect(ea.activePeerIds, isEmpty);
+      expect(eb.activePeerIds, isEmpty);
 
       final invite = await ea.createInvite();
       expect(invite.code, matches(RegExp(r'^\d{6}$')));
@@ -365,6 +368,9 @@ void main() {
       // A 作为被拉取方不记 lastResult；它会在自己的下一轮同步（配对后自动轮询）里记录。
       final onA = findSyncPeer(a, 'device-b')!;
       expect(onA.address, '127.0.0.1:${eb.port}');
+      // 刚刚发生过真实同步往来：B 记着 A，A 也记着 B（界面显示「已连接」）。
+      expect(eb.activePeerIds, contains('device-a'));
+      expect(ea.activePeerIds, contains('device-b'));
 
       // 再同步一轮：没有新行，双方都说「已是最新」。
       final again = await eb.syncPeer('device-a');
@@ -389,12 +395,14 @@ void main() {
       // 解除配对只影响本机：A 那边还留着 B，但 A 认为的 B 地址也可清除。
       ea.removePeer('device-b');
       expect(ea.peers(), isEmpty);
+      expect(ea.activePeerIds, isEmpty, reason: '解除配对后不再算已连接');
       expect(eb.peers().single.deviceId, 'device-a');
 
       // 停止后不再监听。
       await ea.stop();
       expect(ea.running, isFalse);
       expect(ea.invite, isNull);
+      expect(ea.activePeerIds, isEmpty);
     });
 
     test('并发改名经真实一轮同步收敛：时钟相同按设备 ID 决定，两端一致', () async {

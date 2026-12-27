@@ -6,12 +6,15 @@ import '../sync/sync_models.dart';
 import 'dialogs.dart';
 import 'theme.dart';
 
-/// 设备同步页（M3）：开关、本机地址、配对码、已配对设备、附近设备。
+/// 设备同步页（M3-1 起是主导航里的独立页面）：开关、本机地址、配对码、已配对设备、附近设备。
 ///
 /// 所有状态都来自身份唯一的 [AppController]，这里只负责展示与触发。
 class SyncPage extends StatefulWidget {
   final AppController controller;
-  const SyncPage({super.key, required this.controller});
+
+  /// 为 true 时直接嵌在主界面的导航区里（不带自己的 Scaffold / AppBar）。
+  final bool embedded;
+  const SyncPage({super.key, required this.controller, this.embedded = false});
 
   @override
   State<SyncPage> createState() => _SyncPageState();
@@ -176,45 +179,53 @@ class _SyncPageState extends State<SyncPage> {
 
   @override
   Widget build(BuildContext context) {
+    final content = ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        return SingleChildScrollView(
+          padding: widget.embedded ? const EdgeInsets.fromLTRB(28, 28, 28, 44) : const EdgeInsets.fromLTRB(24, 18, 24, 44),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.embedded) ...[
+                    const PageHeader(
+                      icon: Icons.sync_rounded,
+                      title: '设备同步',
+                      subtitle: '同一 Wi-Fi / 热点下，和亲手配对过的设备双向合并；默认关闭，不经过云端。',
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                  _introCard(),
+                  if (_message != null) ...[
+                    const SizedBox(height: 14),
+                    _banner(_message!, error: _messageIsError),
+                  ],
+                  const SizedBox(height: 16),
+                  _thisDeviceCard(),
+                  const SizedBox(height: 16),
+                  _inviteCard(),
+                  const SizedBox(height: 16),
+                  _peersCard(),
+                  const SizedBox(height: 16),
+                  _rulesCard(),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (widget.embedded) return content;
     return Scaffold(
       appBar: AppBar(
         title: const Text('设备同步', style: TextStyle(fontWeight: FontWeight.w800)),
         backgroundColor: AppColors.bg,
         surfaceTintColor: AppColors.bg,
       ),
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: c,
-          builder: (context, _) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 44),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _introCard(),
-                      if (_message != null) ...[
-                        const SizedBox(height: 14),
-                        _banner(_message!, error: _messageIsError),
-                      ],
-                      const SizedBox(height: 16),
-                      _thisDeviceCard(),
-                      const SizedBox(height: 16),
-                      _inviteCard(),
-                      const SizedBox(height: 16),
-                      _peersCard(),
-                      const SizedBox(height: 16),
-                      _rulesCard(),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
+      body: SafeArea(child: content),
     );
   }
 

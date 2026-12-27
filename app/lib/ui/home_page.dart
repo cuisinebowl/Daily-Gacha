@@ -16,6 +16,7 @@ import 'discovery_dialog.dart';
 import 'game_bits.dart';
 import 'installed_apps_dialog.dart';
 import 'settings_page.dart';
+import 'sync_page.dart';
 import 'theme.dart';
 
 /// 打开某款游戏的每日刷新时间对话框；只写回这一款游戏。
@@ -64,7 +65,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
-  int _section = 0; // 0 = 今日, 1 = 设置, 2 = 日历
+  int _section = 0; // 0 = 今日, 1 = 设置, 2 = 日历, 3 = 设备同步
   String? _selectedGameId;
   String? _lastMessage;
   final _scaffoldKey = GlobalKey<ScaffoldMessengerState>();
@@ -119,7 +120,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   /// 打开「发现本机游戏」。这里只做发现和纳入；要手动添加游戏，按对话框里的指引
-  /// 回主页面点右上角的「添加游戏」。
+  /// 回主页面点页面里的「添加游戏」（清单还空着时是「手动添加游戏」）。
   Future<void> _openDiscoveryDialog() async {
     await showDialog<void>(context: context, builder: (_) => DiscoveryDialog(controller: c));
   }
@@ -160,35 +161,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final wide = constraints.maxWidth >= 1020;
             if (!wide) {
               return Column(children: [
-                _TopBar(section: _section, onSelect: (i) => setState(() => _section = i), onAdd: _addGameDialog),
+                _TopBar(section: _section, onSelect: (i) => setState(() => _section = i)),
                 const Divider(height: 1),
                 Expanded(
                   child: _section == 2
                       ? CalendarPage(controller: c, embedded: true)
-                      : (_section == 0
-                          ? (selected == null
-                              ? _EmptyState(onDiscover: _openDiscoveryDialog, onManual: _addGameDialog)
-                              : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog, onDiscover: _openDiscoveryDialog))
-                          : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
+                      : _section == 3
+                          ? SyncPage(controller: c, embedded: true)
+                          : (_section == 0
+                              ? (selected == null
+                                  ? _EmptyState(onDiscover: _openDiscoveryDialog, onManual: _addGameDialog)
+                                  : _MobileToday(controller: c, selectedId: selected.id, onSelect: (id) => setState(() => _selectedGameId = id), onAdd: _addGameDialog, onDiscover: _openDiscoveryDialog))
+                              : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
                 ),
               ]);
             }
             return Row(children: [
-              _SideRail(section: _section, onSelect: (i) => setState(() => _section = i)),
+              _SideRail(section: _section, onSelect: (i) => setState(() => _section = i), controller: c),
               Expanded(
                 child: _section == 2
                     ? CalendarPage(controller: c)
-                    : (_section == 0
-                    ? _TodayScreen(
-                        controller: c,
-                        selectedId: selected?.id,
-                        onSelect: (id) => setState(() => _selectedGameId = id),
-                        onAdd: _addGameDialog,
-                        onDiscover: _openDiscoveryDialog,
-                        onEdit: selected == null ? null : () => _openGameEditor(selected),
-                        onDelete: selected == null ? null : () => _deleteSelected(selected),
-                      )
-                    : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
+                    : _section == 3
+                        ? SyncPage(controller: c, embedded: true)
+                        : (_section == 0
+                            ? _TodayScreen(
+                                controller: c,
+                                selectedId: selected?.id,
+                                onSelect: (id) => setState(() => _selectedGameId = id),
+                                onAdd: _addGameDialog,
+                                onDiscover: _openDiscoveryDialog,
+                                onEdit: selected == null ? null : () => _openGameEditor(selected),
+                                onDelete: selected == null ? null : () => _deleteSelected(selected),
+                              )
+                            : SettingsPage(controller: c, onOpenDiscovery: _openDiscoveryDialog)),
               ),
             ]);
           }),
@@ -198,11 +203,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 }
 
-/// 桌面左侧导航栏。
-class _SideRail extends StatelessWidget {
+/// 桌面左侧导航栏。底部状态卡默认收起：只显示本机在不在线、当前有没有设备连接；
+/// 点一下才展开原来的「离线可用」说明。
+class _SideRail extends StatefulWidget {
   final int section;
   final ValueChanged<int> onSelect;
-  const _SideRail({required this.section, required this.onSelect});
+  final AppController controller;
+  const _SideRail({required this.section, required this.onSelect, required this.controller});
+
+  @override
+  State<_SideRail> createState() => _SideRailState();
+}
+
+class _SideRailState extends State<_SideRail> {
+  bool _footerExpanded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -221,16 +235,57 @@ class _SideRail extends StatelessWidget {
         ),
         _navItem(0, Icons.checklist_rounded, '今日清单'),
         _navItem(2, Icons.calendar_month_rounded, '日历'),
+        _navItem(3, Icons.devices_rounded, '设备同步'),
         _navItem(1, Icons.tune_rounded, '设置'),
         const Spacer(),
-        Container(
-          margin: const EdgeInsets.all(18),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(14)),
-          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [Icon(Icons.wifi_off_rounded, size: 15, color: AppColors.green), SizedBox(width: 6), Text('离线可用', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green))]),
-            SizedBox(height: 6),
-            Text('记录优先存在本机；设备同步默认关闭。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+        _statusCard(widget.controller),
+      ]),
+    );
+  }
+
+  /// 左下角状态卡：在线 = 同步已开启且正在监听；已连接 = 最近 45 秒内有真实同步往来的已配对设备。
+  Widget _statusCard(AppController c) {
+    final online = c.syncEnabled && c.syncRunning;
+    final connected = c.syncConnectedDeviceCount;
+    final String detail;
+    if (online) {
+      detail = connected > 0 ? '已连接 $connected 台设备' : '暂无设备连接';
+    } else if (c.syncEnabled) {
+      detail = c.syncStartError != null ? '同步服务启动失败' : '正在开启同步…';
+    } else {
+      detail = '设备同步未开启';
+    }
+    return Container(
+      margin: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: AppColors.greenSoft, borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          key: const Key('side-sync-status-toggle'),
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => _footerExpanded = !_footerExpanded),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
+            child: Row(children: [
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: online ? AppColors.green : AppColors.muted, shape: BoxShape.circle)),
+              const SizedBox(width: 7),
+              Text(online ? '在线' : '离线', key: const Key('side-sync-status'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: online ? AppColors.green : AppColors.muted)),
+              const Spacer(),
+              Icon(_footerExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: AppColors.muted),
+            ]),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 12, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(detail, key: const Key('side-sync-detail'), style: const TextStyle(fontSize: 12, color: AppColors.muted, height: 1.4)),
+            if (_footerExpanded) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1, color: AppColors.line),
+              const SizedBox(height: 10),
+              const Row(children: [Icon(Icons.wifi_off_rounded, size: 15, color: AppColors.green), SizedBox(width: 6), Text('离线可用', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.green))]),
+              const SizedBox(height: 6),
+              const Text('记录优先存在本机；设备同步默认关闭。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
+            ],
           ]),
         ),
       ]),
@@ -238,7 +293,7 @@ class _SideRail extends StatelessWidget {
   }
 
   Widget _navItem(int index, IconData icon, String label) {
-    final active = section == index;
+    final active = widget.section == index;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Material(
@@ -246,7 +301,7 @@ class _SideRail extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => onSelect(index),
+          onTap: () => widget.onSelect(index),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             child: Row(children: [
@@ -275,28 +330,41 @@ class _BrandMark extends StatelessWidget {
   }
 }
 
-/// 窄屏顶栏。
+/// 窄屏顶栏：不加号。添加游戏的入口只保留在「今日清单」页面里，避免重复。
 class _TopBar extends StatelessWidget {
   final int section;
   final ValueChanged<int> onSelect;
-  final VoidCallback onAdd;
-  const _TopBar({required this.section, required this.onSelect, required this.onAdd});
+  const _TopBar({required this.section, required this.onSelect});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       color: AppColors.surface,
-      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
       child: Row(children: [
         const _BrandMark(size: 34),
         const SizedBox(width: 10),
-        const Text('每日二游', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        const Spacer(),
-        TextButton(onPressed: () => onSelect(0), child: Text('今日', style: TextStyle(fontWeight: section == 0 ? FontWeight.w800 : FontWeight.w500))),
-        TextButton(onPressed: () => onSelect(2), child: Text('日历', style: TextStyle(fontWeight: section == 2 ? FontWeight.w800 : FontWeight.w500))),
-        TextButton(onPressed: () => onSelect(1), child: Text('设置', style: TextStyle(fontWeight: section == 1 ? FontWeight.w800 : FontWeight.w500))),
-        if (section == 0) IconButton(onPressed: onAdd, tooltip: '添加游戏', icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.green)),
+        const Expanded(
+          child: Text('每日二游', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        ),
+        _tab(0, '今日'),
+        _tab(2, '日历'),
+        _tab(3, '同步'),
+        _tab(1, '设置'),
       ]),
+    );
+  }
+
+  Widget _tab(int index, String label) {
+    return TextButton(
+      onPressed: () => onSelect(index),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+      child: Text(label, style: TextStyle(fontSize: 14, fontWeight: section == index ? FontWeight.w800 : FontWeight.w500)),
     );
   }
 }

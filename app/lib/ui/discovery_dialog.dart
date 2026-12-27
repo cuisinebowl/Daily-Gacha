@@ -11,7 +11,8 @@ import 'theme.dart';
 ///
 /// 流程：打开即扫描 → 列出候选 → 每款由用户点「纳入清单」才算加入；
 /// 这里只负责「发现 + 纳入」，不提供任何添加或选择游戏程序的入口：
-/// 要手动添加、指定程序/目录识别或从本机应用里挑，按指引回主页面点右上角的「添加游戏」。
+/// 要手动添加、指定程序/目录识别或从本机应用里挑，按指引回主页面点「添加游戏」
+/// （手机端清单还空着时是「手动添加游戏」）。
 /// 以前手动定位过、已经纳入清单的程序会由本机绑定记录带回来，并标为「手动定位」。
 /// 不会自动把任何游戏写进清单。
 class DiscoveryDialog extends StatefulWidget {
@@ -145,7 +146,9 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
     );
   }
 
-  /// 提醒用户：这里只负责发现与纳入；要手动添加游戏，回主页面点右上角的「添加游戏」。
+  /// 提醒用户：这里只负责发现与纳入；要手动添加游戏，按各平台的页面入口回主页面添加。
+  /// Windows 今日页右上角有「添加游戏」；手机端今日页顶栏没有「+」，用页面里的「添加游戏」按钮
+  /// （清单还空着时是「手动添加游戏」）。
   Widget _manualAddGuide() {
     return Container(
       width: double.infinity,
@@ -157,7 +160,9 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
         Expanded(
           child: Text(
             c.platform.isAndroid
-                ? '要手动添加游戏？请回到主页面，点右上角的「+」（添加游戏）：可以输入游戏名称，或从本机全部已安装应用里选择。'
+                ? (c.games.isEmpty
+                    ? '要手动添加游戏？请回到主页面，点「手动添加游戏」：可以输入游戏名称，或从本机全部已安装应用里选择。'
+                    : '要手动添加游戏？请回到主页面，点页面里的「添加游戏」：可以输入游戏名称，或从本机全部已安装应用里选择。')
                 : '要手动添加游戏？请回到主页面，点右上角的「添加游戏」：可以手动输入名称，也可以指定程序或目录来识别。',
             style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55),
           ),
