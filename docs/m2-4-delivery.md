@@ -89,7 +89,7 @@ M2-3 把今日页的补记统一成了「点一下跳日历」，但账号卡底
 
 - M2-4 修订实现提交 **`9515747`**（`feat(app): M2-4 修订 — 今日页只留一个补记入口，发现对话框只负责发现与纳入`，2026-12-27，5 文件 +66/−239）；标签 **`v1.6-m2-4-cleanup`**（指向 `9515747`）。
 - DSH 手动快照 **`20261227-113708-b89b`**（6 个文件，标签 `daily-gacha`、`v1.6-m2-4-cleanup`，2026-12-27 11:37 创建；说明为 M2-4 实现提交 `9515747` 的存档；本文件与决策记录由紧随其后的 docs 提交纳入版本库）。
-- 交付文档与决策记录提交：`docs: M2-4 交付说明与决策记录（今日页只留一个补记入口、发现对话框只负责发现与纳入）`（哈希由后续 `docs: record M2-4 archive commit and snapshot` 提交记入；见 `git log`）。
+- 交付文档与决策记录提交：`9c34e26`（`docs: M2-4 交付说明与决策记录（今日页只留一个补记入口、发现对话框只负责发现与纳入）`，2026-12-27）；本行由紧随其后的 `docs: record M2-4 archive commit and snapshot` 提交补记。
 - 上一个可回退版本：`v1.5-m2-3-calendar-link`（`c7d1ad4`）；更早 `v1.4-m2-2-custom`（`3fbde30`）、`v1.3-m2-1-calendar`（`bd19cb4`）。本批**没有改数据库 schema**，回退到 M2-3 / M2-2 / M2-1 仍能打开同一个库且无需迁移；回退到 M2-3 会恢复「昨日已补记 / 撤回补记 / 昨天已完成」提示、`_HowToDialog` 说明弹窗，以及发现对话框的 Windows 手动选择程序/目录区块。
 - 真实数据在 `%APPDATA%\DailyGacha\`；本次冒烟用的是复制到临时目录的副本（在线备份），没有动真库，也没有新增备份（旧备份 `daily_gacha.db.before-m2.bak` 等仍在原处）。
 - 安装包：桌面 `DailyGacha-M2-4-release.apk`（55,066,929 字节，SHA-256 `F4AF5E96CB3E76C195CEF32EA844EB8EF5D9B4B883D51BCBE40C0EF293B5F57B`；与 `app/build/app/outputs/flutter-apk/app-release.apk` 相同）。桌面同时保留 `DailyGacha-M2-3-release.apk`、`DailyGacha-M2-2-release.apk`、`DailyGacha-M2-1-release.apk` 供回退对比。Windows 可执行文件在 `app/build/windows/x64/runner/Release/`（`daily_gacha.exe` + `data/app.so`，哈希见第 5 节）。
