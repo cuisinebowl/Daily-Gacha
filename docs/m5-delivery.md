@@ -214,3 +214,7 @@ flutter build windows --release --no-pub
 
 - **M0–M5 原计划全部完成**：M5 已交付（本文件）。
 - 未承诺的后续方向：Android 真机端到端验收与省电/通知适配、跨网加密私有组网（TURN）、Windows 服务级后台与 Toast、勿扰时段、自动更新、更多平台（iOS / macOS / Linux）、上架应用商店。
+
+---
+
+文档提交：`86d9fc2`；归档补记见其后一条只更新本段的提交。
