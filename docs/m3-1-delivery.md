@@ -142,6 +142,7 @@
 - **实现提交**：`3ddb5e42d1685c0913e693d7ab00df16d2b4dd25`（`3ddb5e4`），`feat(app): M3-1 修订 — 设备同步独立成页、Windows 左下角状态卡可收纳、手机端去掉重复「+」`；10 个文件，+413 / −150；父提交 `2b99dfe`（M3 文档归档）。
 - **标签**：`v1.8-m3-1-nav-status` 指向 `3ddb5e4`。上一里程碑标签 `v1.7-m3-sync` 指向 `2430a03` 不变。
 - **DSH 手动快照**：`20261227-124609-84a4`，原因「M3-1 交付存档：设备同步独立成页、Windows 左下角状态卡可收纳、手机端去掉重复「+」并更新发现提示」，tags `daily-gacha`、`v1.8-m3-1-nav-status`，6 个文件。
+- **文档提交**：`53650a2` `docs: M3-1 交付说明与决策记录（设备同步独立成页 · 左下角状态卡 · 手机端去重「+」）`（父提交 `3ddb5e4`）；其后一条 `docs: record M3-1 archive commit and snapshot` 只补记本段。
 - **APK**：`C:\Users\ASUS\Desktop\DailyGacha-M3-1-release.apk`（56,509,905 字节，SHA-256 `2959A240818A29E1C76CA4F50A3224325CAC110F9B99C78861990787C262EAF7`，与构建产物一致）；桌面保留 `DailyGacha-M3-release.apk` 与更早版本。
 - **Windows 可执行文件**：`app\build\windows\x64\runner\Release\daily_gacha.exe`（整个 Release 目录可拷走运行）。
 - 回滚：代码 `git checkout v1.7-m3-sync -- app/` 可回到 M3（会丢掉 M3-1 的改动）；M3 与 M3-1 数据库同为 v4，无需迁移。DSH 手动快照只保存配置/插件状态，不含应用代码与数据库。回到旧界面后同样需要重启应用窗口。
@@ -156,4 +157,4 @@
 
 ---
 
-文档提交：`（见下方归档补记）`；归档补记见 `git log -- docs/m3-1-delivery.md` 最新一条。
+文档提交：`53650a2`；归档补记见 `git log -- docs/m3-1-delivery.md` 最新一条。
