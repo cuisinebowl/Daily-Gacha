@@ -202,9 +202,9 @@ flutter build windows --release --no-pub
 
 ## 9. 存档与回滚
 
-- **实现提交**：`__IMPL_COMMIT__`（`feat(app): M5 正式打包发布 — 品牌图标、发布签名、分架构/通用 APK、Windows 安装程序与绿色包`）。
+- **实现提交**：`ae70552`（`feat(app): M5 正式打包发布 — 品牌图标、发布签名、分架构/通用 APK、Windows 安装程序与绿色包`）。
 - **标签**：`v2.0.0-m5-release` 指向实现提交；上一标签 `v1.9-m4-reminders` 指向 `395d030` 不变。
-- **DSH 手动快照**：`__SNAPSHOT_ID__`，原因「M5 交付存档：双端正式打包与发布（2.0.0，实现提交见上）」，tags `daily-gacha`、`v2.0.0-m5-release`。
+- **DSH 手动快照**：`20261227-135422-3fea`，原因「M5 交付存档：双端正式打包与发布（2.0.0，实现提交见上）」，tags `daily-gacha`、`v2.0.0-m5-release`。
 - **文档提交**：见 `git log -- docs/m5-delivery.md` 最新一条（`docs: M5 交付说明与决策记录（双端正式打包与发布）`）；其后一条 `docs: record M5 archive commit and snapshot` 只补记本段与哈希。
 - **分发物**：`E:\engineering\dist\`（见第 2 节；`SHA256SUMS.txt` 是权威清单）以及桌面同名副本。`dist/` 被 `.gitignore` 忽略，不在 git 历史里。
 - **回滚**：`git checkout v1.9-m4-reminders -- app/ installer/ tools/ docs/assets/` 可把应用代码、安装脚本、图标生成脚本与母版退回 M4 状态（`dist/` 与 `.tools/` 不在版本控制，需自行删除/备份）。数据库仍 v4，无需迁移。已安装的 M5（Android 发布签名）不能覆盖装回 M4 调试签名版；Windows 可直接换回 M4 exe（其不认 M5 的中文标题回退，仅影响同时混跑旧新版时的互唤）。
