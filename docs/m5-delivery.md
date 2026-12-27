@@ -163,6 +163,15 @@ M5 不再加业务功能，只把 M1–M4 已经验收过的能力变成可以�
 - 代码回滚到 M4（`git checkout v1.9-m4-reminders -- app/`）后仍是 v4 数据库、`1.0.0+1` 应用版本、旧图标、旧标题与旧 debug 签名；已安装的 M5 数据不受影响但可能因签名不同无法直接覆盖（Android）。
 - 其余 M4 及更早的边界全部沿用（Windows 提醒依赖进程常驻、托盘气泡不是 Toast、Android 通知未真机验证、M3 局域网明文无云端等，见 `docs/m4-delivery.md`）。
 
+### 7.1 实测补记：为什么装了 2.0.0 还是看到旧窗口（2026-12-27 下午）
+
+- **现象**：用户双击新快捷方式后，窗口标题仍是 `daily_gacha`、图标还是 Flutter 标志，左下角还是旧版「离线可用」卡片，并问「怎么把老版本删掉」与「手机该下哪个 APK」。
+- **根因**：旧 M4 开发构建进程（pid 27760，`E:\engineering\app\build\windows\x64\runner\Release\daily_gacha.exe`，文件版本 1.0.0+1，13:23 启动）仍驻留在托盘、占着单实例互斥量。用户其实已把 M5 装到 `E:\新建文件夹\Daily Gacha\daily_gacha.exe`（2.0.0+2，sha256 `85b8ee2a…49c4`，与交付 exe 一致），桌面和开始菜单 `每日二游.lnk` 也都指向它；点快捷方式时 M5 检测到已有实例，按回退标题把旧窗口唤了出来。**新包本身标题/图标已改**（exe 资源抽检过，重开进程后 `MainWindowTitle` 为「每日二游」）。
+- **处理**：结束旧 pid 27760 → 启动已安装 M5（pid 34328，窗口标题「每日二游」，Responding=True）→ 删除旧开发构建目录 `app\build\windows\x64\runner\Release`（生成的中间产物，可重建；`.tools\m4_src` 等留档未删；`dist` 与安装目录不受影响）。真实数据目录 `%APPDATA%\DailyGacha` 未动。
+- **以后怎么升级/删旧**：托盘里的绿色铃铛图标右键 → 退出（或任务管理器结束 `daily_gacha.exe`），再从开始菜单/桌面「每日二游」启动新版。Windows 上 M2–M4 只是开发构建目录的 exe，没有注册过卸载项；M5 起才有正式卸载入口（设置 → 应用 → 每日二游，或安装目录 `unins000.exe`；卸载不删 `%APPDATA%\DailyGacha`）。
+- **手机选包**：直接装 `DailyGacha-2.0.0-android-arm64-v8a.apk`（2017 年后的手机绝大多数是 64 位，约 19.7 MB）；提示装不上或不确定时再换 `universal` 备用（约 57 MB）。旧 APK 是调试签名，必须先卸载旧版（会清手机本地数据，需要重新和电脑配对，提醒重设）。注意 universal 的 versionCode 2 低于拆分包，先装 universal 再换拆分包可以，反过来可能被拒。
+- **桌面整理**：`每日二游-2.0.0-安装包\`（可读文件名的 4 个推荐文件 + `安装说明.txt`）；`每日二游-其他架构与旧版本\`（M5 的 armeabi-v7a、x86_64 与 M2-4/M3/M3-1/M4 旧 APK 留档）。`dist\` 下的标准名文件与 `SHA256SUMS.txt` 不变。
+
 ## 8. 重新构建与打包（复现用）
 
 ```powershell
