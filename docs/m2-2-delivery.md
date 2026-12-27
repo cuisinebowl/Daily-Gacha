@@ -124,7 +124,7 @@
 ## 7. 存档与回滚
 
 - M2-1 修订：提交 `bd19cb4`（原提交信息里的「M3 修订」已更正为「M2-1 修订」，代码树未变；更名前旧提交 `0dc99b8` / `c1f20ab` 由本地备份分支 `backup-m2-1-rename` 保留），标签 `v1.3-m2-1-calendar`；DSH 手动快照 `20261227-102416-6534` 的备注和标签已同步更正为 M2-1。交付文档：`docs/m2-1-delivery.md`（原 `m3-delivery.md`）。
-- M2-2 修订：实现提交 `{{M2_2_COMMIT}}`（`feat(app): M2-2 修订 — 选程序修复、手动定位留档、自定义游戏名与图标、移除截图识别`，2026-12-27）；标签 `v1.4-m2-2-custom`；DSH 手动快照 `{{M2_2_SNAPSHOT}}`（标签 `daily-gacha`、`v1.4-m2-2-custom`）。
+- M2-2 修订：实现提交 `3fbde30`（`feat(app): M2-2 修订 — 选程序修复、手动定位留档、自定义游戏名与图标、移除截图识别`，2026-12-27）；标签 `v1.4-m2-2-custom`（指向 `3fbde30`）；DSH 手动快照 `20261227-110431-85b0`（标签 `daily-gacha`、`v1.4-m2-2-custom`，2026-12-27 11:04 创建；本文件的存档编号由紧随其后的 docs 提交补记）。
 - 上一个可回退版本：`v1.3-m2-1-calendar`（`bd19cb4`）；更早 `v1.2-m2-discovery`（`e28f664`）。本批**没有改数据库 schema**，回退到 M2-1 仍能打开同一个库（自定义名称与图标会按 `game.name` / `game.icon_ref` 字段被旧版读到；`game_links.label` / `icon_ref` 只是不再用于发现列表）。
 - 真实数据在 `%APPDATA%\DailyGacha\`；本次冒烟用的是临时副本，没有动真库。该目录下另有 M2 前留下的备份 `daily_gacha.db.before-m2.bak`（及 `daily_gacha.db.before-per-game-reset.bak`），本批没有新增备份；当前真库 `daily_gacha.db` 的大小与 SHA-256 见第 5 节。
 - 安装包：桌面 `DailyGacha-M2-2-release.apk`（55,083,437 字节，SHA-256 `A3C5E30EAEAFF55834D895D25218138B512B0381C7FD36BCE72B577965EAC6D7`；与 `app/build/app/outputs/flutter-apk/app-release.apk` 相同）。上一个 M2-1 包已改名为 `DailyGacha-M2-1-release.apk`（87,229,799 字节，SHA-256 `098E74B418BA2FE286A6B265D019A0ED2F665613CC0E02960C82D7FB06D09B46`），保留在桌面供回退对比。Windows 可执行文件在 `app/build/windows/x64/runner/Release/`（`daily_gacha.exe` + `data/app.so`）。
