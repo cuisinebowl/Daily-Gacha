@@ -311,25 +311,10 @@ void main() {
     expect(store.launchCountForGame(r.gameId), 3);
   });
 
-  testWidgets('发现对话框：手动选择的程序也能纳入；添加游戏要回主页面右上角「添加游戏」', (tester) async {
+  testWidgets('发现对话框只负责发现与纳入：没有选程序/选目录/手动输入入口，添加游戏回主页面右上角', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final tmp = Directory.systemTemp.createTempSync('daily_gacha_m2_manual_');
-    addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-    });
     final fake = _FakePlatform(isWindows: true)..scanResult = const DiscoveryScan(sourcesChecked: 4);
-    const manualKey = r'c:\games\star trail\star.exe';
-    fake.pickedProgram = r'C:\Games\Star Trail\star.exe';
-    fake.manual = const DiscoveryCandidate(
-      id: 'windows:exe:$manualKey',
-      platform: 'windows',
-      kind: 'exe',
-      key: manualKey,
-      name: '星海物语',
-      source: '手动选择',
-      detail: r'C:\Games\Star Trail\star.exe',
-    );
 
     final store = LocalStore.open(':memory:', deviceId: 'win-manual-device');
     addTearDown(store.close);
@@ -337,7 +322,6 @@ void main() {
       store: store,
       now: () => DateTime(2026, 12, 26, 21, 0),
       platform: fake,
-      dataDir: tmp.path,
     );
     addTearDown(c.dispose);
 
@@ -346,24 +330,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('纳入清单'), findsNothing, reason: '自动扫描没有找到候选');
 
-    await tester.tap(find.text('选择程序…'));
-    await tester.pumpAndSettle();
-    expect(fake.inspectCalls, [fake.pickedProgram]);
-    expect(find.text('星海物语'), findsOneWidget);
-    expect(find.text('纳入清单'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('纳入清单'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('纳入清单'));
-    await tester.pumpAndSettle();
-    final game = c.games.single;
-    expect(game.name, '星海物语');
-    expect(store.linkFor('windows', manualKey)?.gameId, game.id);
-    expect(store.gameIconRef(game.id), isNull);
-    expect(find.text('已在清单'), findsOneWidget);
-
-    // 发现对话框里没有添加游戏的入口，而是指引回主页面点右上角的「添加游戏」。
+    // 发现对话框里没有任何选程序 / 选目录 / 手动输入游戏的入口，也不弹系统选择框。
+    expect(find.text('选择程序…'), findsNothing);
+    expect(find.text('选择目录…'), findsNothing);
+    expect(find.text('没找到？手动选择程序或目录'), findsNothing);
     expect(find.text('手动输入游戏名'), findsNothing);
+    expect(fake.inspectCalls, isEmpty);
+
+    // 只在顶部保留一段指引：要手动添加游戏，回主页面点右上角的「添加游戏」。
     expect(find.textContaining('请回到主页面，点右上角的「添加游戏」'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '完成'));
     await tester.pumpAndSettle();
@@ -376,7 +350,6 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, '游戏名称'), '绝区零');
     await tester.tap(find.widgetWithText(FilledButton, '添加游戏').last);
     await tester.pumpAndSettle();
-    expect(c.games.map((g) => g.name).toList(), containsAll(['星海物语', '绝区零']));
-    expect(c.games.length, 2);
+    expect(c.games.map((g) => g.name).toList(), ['绝区零']);
   });
 }

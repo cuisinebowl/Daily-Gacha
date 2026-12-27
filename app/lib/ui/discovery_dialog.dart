@@ -10,8 +10,10 @@ import 'theme.dart';
 /// 「发现本机游戏」对话框。
 ///
 /// 流程：打开即扫描 → 列出候选 → 每款由用户点「纳入清单」才算加入；
-/// 认不出时可以手动选择程序或目录来识别。这里不提供添加游戏的入口：要手动添加时，
-/// 按对话框里的指引回主页面点右上角的「添加游戏」。不会自动把任何游戏写进清单。
+/// 这里只负责「发现 + 纳入」，不提供任何添加或选择游戏程序的入口：
+/// 要手动添加、指定程序/目录识别或从本机应用里挑，按指引回主页面点右上角的「添加游戏」。
+/// 以前手动定位过、已经纳入清单的程序会由本机绑定记录带回来，并标为「手动定位」。
+/// 不会自动把任何游戏写进清单。
 class DiscoveryDialog extends StatefulWidget {
   final AppController controller;
   const DiscoveryDialog({super.key, required this.controller});
@@ -21,9 +23,6 @@ class DiscoveryDialog extends StatefulWidget {
 }
 
 class _DiscoveryDialogState extends State<DiscoveryDialog> {
-  final List<DiscoveryCandidate> _manual = [];
-  bool _picking = false;
-  String? _pickError;
   String? _adoptError;
 
   AppController get c => widget.controller;
@@ -45,32 +44,6 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
     }
   }
 
-  Future<void> _pick({required bool program}) async {
-    if (_picking) return;
-    setState(() {
-      _picking = true;
-      _pickError = null;
-    });
-    try {
-      final path = program ? await c.pickProgram() : await c.pickDirectory();
-      if (path == null) return; // 用户取消了选择
-      final cand = await c.inspectManualPath(path);
-      if (!mounted) return;
-      if (cand == null) {
-        setState(() => _pickError = '没能从「$path」里认出可运行的游戏程序。请改选游戏主程序（.exe）；也可以回主页面点右上角的「添加游戏」手动添加。');
-      } else {
-        setState(() {
-          _manual.removeWhere((x) => x.key == cand.key);
-          _manual.insert(0, cand);
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _pickError = '选择或识别时出了点问题，请再试一次；也可以回主页面点右上角的「添加游戏」手动添加。');
-    } finally {
-      if (mounted) setState(() => _picking = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context);
@@ -82,7 +55,7 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
         final scan = c.lastScan;
         final seen = <String>{};
         final all = <DiscoveryCandidate>[];
-        for (final x in [..._manual, ...?scan?.candidates]) {
+        for (final x in scan?.candidates ?? const <DiscoveryCandidate>[]) {
           if (seen.add(x.key)) all.add(x);
         }
         final adoptedCount = all.where((x) => c.candidateGameId(x) != null).length;
@@ -147,8 +120,8 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
                         padding: const EdgeInsets.only(top: 4, bottom: 6),
                         child: Text(
                           c.platform.isAndroid
-                              ? '没有找到本机已安装的游戏。只要应用在系统里被标记为游戏，下次扫描会再列出来；急着添加的话，回主页面点右上角的「添加游戏」。'
-                              : '没有识别到本机已安装的常见二游。下面可以手动选择程序或目录来识别；认不出也没关系，回主页面点右上角的「添加游戏」手动添加即可。',
+                              ? '没有找到本机已安装的游戏。只要应用在系统里被标记为游戏，下次扫描会再列出来。'
+                              : '没有识别到本机已安装的常见二游。',
                           style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.65),
                         ),
                       ),
@@ -160,38 +133,6 @@ class _DiscoveryDialogState extends State<DiscoveryDialog> {
                   ],
                   if (_adoptError != null)
                     Padding(padding: const EdgeInsets.only(top: 2), child: Text(_adoptError!, style: const TextStyle(fontSize: 12, color: AppColors.red))),
-                  if (c.platform.isWindows && !c.platform.isAndroid) ...[
-                    const SizedBox(height: 12),
-                    const Divider(height: 1),
-                    const SizedBox(height: 12),
-                    const Text('没找到？手动选择程序或目录', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    const Text('选游戏主程序（.exe）或游戏安装目录。我们会尽量用文件名、程序信息和所在目录识别游戏名；识别出的游戏也只在你点「纳入清单」后加入。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.55)),
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      OutlinedButton.icon(
-                        onPressed: _picking ? null : () => _pick(program: true),
-                        icon: const Icon(Icons.folder_open_rounded, size: 17),
-                        label: const Text('选择程序…'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _picking ? null : () => _pick(program: false),
-                        icon: const Icon(Icons.drive_folder_upload_rounded, size: 17),
-                        label: const Text('选择目录…'),
-                      ),
-                    ]),
-                    if (_picking)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: Row(children: [
-                          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green)),
-                          SizedBox(width: 8),
-                          Text('正在识别…', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                        ]),
-                      ),
-                    if (_pickError != null)
-                      Padding(padding: const EdgeInsets.only(top: 8), child: Text(_pickError!, style: const TextStyle(fontSize: 12, color: AppColors.red, height: 1.5))),
-                  ],
                 ]),
               ),
             ),

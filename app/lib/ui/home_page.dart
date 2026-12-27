@@ -778,138 +778,23 @@ class _AccountCard extends StatelessWidget {
               icon: const Icon(Icons.undo_rounded, size: 17),
               label: const Text('撤回'),
             ),
-          if (!done) ...[
-            const SizedBox(width: 6),
-            TextButton(
-              onPressed: () {
-                final home = context.findAncestorStateOfType<_HomePageState>();
-                showDialog<void>(
-                  context: context,
-                  builder: (_) => _HowToDialog(controller: c, game: game, server: server, account: account, onOpenCalendar: home?._showCalendar),
-                );
-              },
-              child: const Text('没领完 / 补记'),
-            ),
-          ],
         ]),
         if (!done && v.withdrawn) ...[
           const SizedBox(height: 2),
           const Text('今天之前确认过，现已撤回；重新确认即可。', style: TextStyle(fontSize: 12, color: AppColors.muted)),
         ],
         const SizedBox(height: 8),
-        _Footline(controller: c, game: game, server: server, account: account, view: v),
+        // 唯一的主界面补记入口：只负责跳到日历页，具体给哪一天补记、撤回补记都在日历里管理。
+        InkWell(
+          onTap: () => context.findAncestorStateOfType<_HomePageState>()?._showCalendar(),
+          borderRadius: BorderRadius.circular(6),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Text('哪天领完忘了记？点击跳转日历界面补记', style: TextStyle(fontSize: 12.5, color: AppColors.green, fontWeight: FontWeight.w600)),
+          ),
+        ),
       ]),
     );
-  }
-}
-
-/// 卡片底部：已补记时可撤回；补记入口只负责跳到日历页，由用户自己选哪一天补记。
-class _Footline extends StatelessWidget {
-  final AppController controller;
-  final GameRow game;
-  final ServerRow server;
-  final AccountRow account;
-  final AccountDayView view;
-  const _Footline({required this.controller, required this.game, required this.server, required this.account, required this.view});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final v = view;
-    final yesterdayDone = v.yesterdaysConfirmation?.completed == true;
-    final madeUp = v.madeUp;
-    return Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      if (madeUp)
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          const Pill(text: '昨日已补记', foreground: AppColors.green, background: AppColors.greenSoft, icon: Icons.history_rounded),
-          const SizedBox(width: 4),
-          InkWell(
-            onTap: () => c.withdrawMakeup(game, server, account),
-            borderRadius: BorderRadius.circular(6),
-            child: const Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4), child: Text('撤回补记', style: TextStyle(fontSize: 12, color: AppColors.muted, decoration: TextDecoration.underline))),
-          ),
-        ])
-      else if (v.yesterdaysMakeup != null)
-        const Pill(text: '昨日已撤回补记', foreground: AppColors.muted, background: AppColors.bg)
-      else if (yesterdayDone)
-        const Text('昨天已完成', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-      InkWell(
-        onTap: () => context.findAncestorStateOfType<_HomePageState>()?._showCalendar(),
-        borderRadius: BorderRadius.circular(6),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Text('哪天领完忘了记？点击跳转日历界面补记', style: TextStyle(fontSize: 12.5, color: AppColors.green, fontWeight: FontWeight.w600)),
-        ),
-      ),
-    ]);
-  }
-}
-
-/// 解释三种情况：没玩、玩了没领完、之前哪天忘了记。
-/// 前两种都不写「已完成」；只有点「每日奖励已领完」才会写确认。
-/// 忘了记哪天的，走「去日历界面补记」，由用户自己在日历里挑日期补记。
-class _HowToDialog extends StatelessWidget {
-  final AppController controller;
-  final GameRow game;
-  final ServerRow server;
-  final AccountRow account;
-  final VoidCallback? onOpenCalendar;
-  const _HowToDialog({required this.controller, required this.game, required this.server, required this.account, this.onOpenCalendar});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final today = c.dayKeyFor(game);
-    return AlertDialog(
-      title: const Text('今天还没确认？'),
-      content: SizedBox(
-        width: 430,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('账号：${account.name}　·　记录日期：$today', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
-          const SizedBox(height: 14),
-          const _OptionRow(icon: Icons.done_all_rounded, title: '每天领完了', text: '直接关闭本窗口，点卡片上的「每日奖励已领完」。'),
-          const Divider(height: 20),
-          const _OptionRow(icon: Icons.radio_button_unchecked_rounded, title: '今天没玩，或玩了但每日奖励没领完', text: '什么都不用点，保持「尚未确认」就是真实的未完成状态。'),
-          const Divider(height: 20),
-          const _OptionRow(icon: Icons.history_rounded, title: '之前有哪天领完忘了记', text: '点下面的按钮去日历界面，点回忘记的那一天，再点「补记已领完」。那天的原记录会原样保留，补记以后也能撤回。'),
-          const SizedBox(height: 10),
-          const Text('第一版不自动判断有没有领奖：游戏启动过只说明打开过，不能代表某个账号领完奖励。', style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5)),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('知道了')),
-        FilledButton.icon(
-          onPressed: () {
-            Navigator.of(context).pop();
-            onOpenCalendar?.call();
-          },
-          icon: const Icon(Icons.history_rounded, size: 17),
-          label: const Text('去日历界面补记'),
-        ),
-      ],
-    );
-  }
-}
-
-class _OptionRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String text;
-  const _OptionRow({required this.icon, required this.title, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(padding: const EdgeInsets.only(top: 2), child: Icon(icon, size: 19, color: AppColors.green)),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 3),
-          Text(text, style: const TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.55)),
-        ]),
-      ),
-    ]);
   }
 }
 
